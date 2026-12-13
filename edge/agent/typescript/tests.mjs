@@ -70,3 +70,45 @@ test("bind the cumulative claim to the exact channel and enforce both caps", asy
   await assert.rejects(agent.use(contract, 101, 2000), /exceeds limit/);
   assert.equal(claims, 1);
 });
+
+test("open only a fresh signed reply and keep the buyer cap local", async t => {
+  const { default: sodium } = await import("libsodium-wrappers");
+  await sodium.ready;
+  const signer = sodium.crypto_sign_keypair();
+  const box = sodium.crypto_box_keypair();
+  const provider = {
+    kind: "conclave-provider-v1", network: "cosmos:conclave-dev-1",
+    service: "weather.daily", sigil: "e".repeat(64), payTo: config.payee,
+    box: Buffer.from(box.publicKey).toString("hex"),
+    signing: Buffer.from(signer.publicKey).toString("hex"),
+  };
+  let replay;
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    if (url.endsWith("/v1/providers")) return Response.json({ providers: [provider], unavailable: [] });
+    assert.ok(url.endsWith("/" + provider.sigil + "/quote"));
+    const packet = Buffer.from(options.headers["Quote-Request"], "base64");
+    const raw = sodium.crypto_box_seal_open(packet, box.publicKey, box.privateKey);
+    const { signature, ...inquiry } = JSON.parse(Buffer.from(raw).toString());
+    assert.equal(raw.length, 1024);
+    assert.equal(inquiry.maxTotal, undefined);
+    assert.equal(inquiry.requestId, "market-request-001");
+    const bid = { ...inquiry, kind: "conclave-quote-v1", amount: 400, fee: 1, sha256: "2".repeat(64) };
+    const sig = sodium.crypto_sign_detached(
+      Buffer.from(JSON.stringify(bid, Object.keys(bid).sort())), signer.privateKey);
+    const response = JSON.stringify({ ...bid, signature: Buffer.from(sig).toString("base64") });
+    const sealed = sodium.crypto_box_seal(Buffer.from(response.padEnd(1024)),
+      Buffer.from(inquiry.replyKey, "hex"));
+    calls++;
+    if (calls < 3) replay = Buffer.from(sealed).toString("base64");
+    return new Response(null, { headers: { "Quote-Response": replay } });
+  });
+  const first = await agent.quotes("weather.daily", "market-request-001", 400);
+  assert.equal(first.overLimit, 1);
+  assert.equal(first.offers.length, 0);
+  const second = await agent.quotes("weather.daily", "market-request-001", 401);
+  assert.equal(second.offers[0].amount, 400);
+  const third = await agent.quotes("weather.daily", "market-request-001", 401);
+  assert.deepEqual(third.unavailable, [provider.sigil]);
+  assert.equal(third.offers.length, 0);
+});

@@ -23,12 +23,37 @@ async def run():
             "get_receipt",
             "get_channel",
             "use_channel",
+            "discover_providers",
+            "request_quotes",
+            "accept_quote",
         }
 
         async def call(name, **arguments):
             result = await session.call_tool(name, arguments)
             assert not result.isError, result.content
             return result.structuredContent
+
+        if os.environ.get("CONCLAVE_MARKET") == "1":
+            providers = await call("discover_providers", service="weather.daily")
+            assert len(providers["providers"]) == 2
+            result = await call(
+                "request_quotes",
+                service="weather.daily",
+                request_id="mcp-private-order-01",
+                max_total=800,
+            )
+            assert [o["amount"] for o in result["offers"]] == [460, 740]
+            chosen = result["offers"][1]
+            paid = await call("accept_quote", offer=chosen, max_total=741)
+            assert paid["report"]["provider"] == "carol"
+            assert await call("accept_quote", offer=chosen, max_total=741) == paid
+            assert (
+                await session.call_tool(
+                    "accept_quote", {"offer": result["offers"][0], "max_total": 800}
+                )
+            ).isError
+            print("PASS MCP explicit selection, replay and conflicting offer refusal")
+            return
 
         if "CONCLAVE_CHANNEL" in os.environ:
             sequence = int(os.environ["CONCLAVE_UNITS"])

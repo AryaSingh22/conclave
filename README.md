@@ -28,6 +28,11 @@ tools to inspect the spending budget, buy a sample JSON report with mock
 USDC and recover its transaction after a retry. Use the supplied
 `conclave-exact` adapter. The gateway runs independently of the node build.
 
+Use the [provider discovery demo](edge/agent/PROVIDERS.md) to find
+approved services by Sigil, request encrypted offers from two providers
+and pay one of them. Discovery and comparison spend no funds. On-chain
+payment amounts and recipients remain public.
+
 For repeated purchases, the [metered channel demo](edge/channel/README.md)
 locks a fixed budget, signs cumulative usage off chain and pays the
 provider in one settlement. Its benchmark compares the same eight calls

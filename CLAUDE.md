@@ -1280,6 +1280,10 @@ task's NARROWING edits as the trigger to re-check every item pointed at it
       all**, while four criteria across three documents required it — FLAG P3-B's
       shape recurring inside the same plan. New tasks **3.13/3.14/3.15/3.16**.
 
+- [x] **Agent payments roadmap, Phase 4 (D-108).** Extend the local
+      agent package from `3393a48` with Sigil discovery, sealed quote
+      requests and responses, and explicit selection under a spending cap.
+      See `edge/agent/PROVIDERS.md` for the two-provider test and trust model.
 - [x] **Agent payments roadmap, Phase 3 (D-107).** A prepaid CVM
       channel batches signed report usage on top of the `53cf8c5` gateway.
       See `edge/channel/README.md` for the local deployment, limits and

@@ -9,16 +9,22 @@ export API_PORT=1517 GRPC_PORT=9290 PPROF_PORT=6260 CONCLAVE_PORT=18402
 export CONCLAVED_BIN="$(command -v conclaved)"
 work=$(mktemp -d)
 export CONCLAVED_HOME="$work/node" CONCLAVE_KEY="$work/agent.pem"
+providers=()
 cleanup() {
+    for pid in "${providers[@]}"; do
+        kill "$pid" 2>/dev/null || true
+        wait "$pid" || true
+    done
     if [[ -n ${gateway:-} ]]; then kill "$gateway" 2>/dev/null || true; wait "$gateway" || true; fi
     if [[ -n ${node:-} ]]; then kill "$node" 2>/dev/null || true; wait "$node" || true; fi
     rm -rf -- "$work"
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
-python - <<'PY'
-import socket
-for port in [28657,28656,1517,9290,6260,18402]:
+python - "${1:-}" <<'PY'
+import socket, sys
+extra = [18403,18404] if sys.argv[1]=="--market" else []
+for port in [28657,28656,1517,9290,6260,18402]+extra:
     with socket.socket() as s:
         s.bind(("127.0.0.1",port))
 PY
@@ -52,7 +58,7 @@ run_tx() {
     echo "Setup transaction did not commit successfully" >&2
     return 1
 }
-unset CONCLAVE_CHANNEL CONCLAVE_UNITS
+unset CONCLAVE_CHANNEL CONCLAVE_UNITS CONCLAVE_MARKET
 export CONCLAVE_MAX_TOTAL=1200
 CONCLAVE_PAYER=$(address bob)
 CONCLAVE_PAYEE=$(address carol)
@@ -68,12 +74,12 @@ submit mandate issue-mandate --terms "$terms" >/dev/null
 pub=$(conclave-agent keygen "$CONCLAVE_KEY")
 echo '{"sample":"devnet","observations":24}' > "$work/report.json"
 price=1000
-channel_flags=()
+gateway_flags=()
 start_gateway() {
     env -u CONCLAVE_KEY conclave-gateway --db "$work/payments.sqlite" serve \
         --port "$CONCLAVE_PORT" --rpc-port "$RPC_PORT" --home "$CONCLAVED_HOME" \
         --payer "$CONCLAVE_PAYER" --payee "$CONCLAVE_PAYEE" --agent-public-key "$pub" \
-        --price "$price" --auto-limit "$1" "${channel_flags[@]}" --report "$work/report.json" &
+        --price "$price" --auto-limit "$1" "${gateway_flags[@]}" --report "$work/report.json" &
     gateway=$!
     for i in {1..60}; do
         kill -0 "$gateway"
@@ -90,6 +96,10 @@ show_client() {
     done
     echo "conclave-agent budget"
 }
+if [[ ${1:-} == --market ]]; then
+    source tests/market.sh
+    exit
+fi
 if [[ ${1:-} == --meter ]]; then
     source tests/meter.sh
     exit

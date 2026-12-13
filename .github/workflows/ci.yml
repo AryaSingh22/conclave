@@ -154,3 +154,4 @@ jobs:
           make -C ../.. build
           bash tests/localnet.sh
           bash tests/localnet.sh --meter
+          bash tests/localnet.sh --market

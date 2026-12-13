@@ -6,6 +6,10 @@ is sample data. The devnet uses mock USDC. A purchase pays the merchant
 1,000 `uusdc` and spends 1 more `uusdc` on the transaction fee. A million
 `uusdc` represents one mock USDC.
 
+For multiple providers, see [private quotes and checkout](PROVIDERS.md).
+The directory uses an operator-approved set of Sigils and checks the
+current controller and public keys before routing a request.
+
 For multiple calls with a prepaid cap, see the
 [metered channel guide](../channel/README.md). The direct purchase and
 metered channel endpoints use distinct authorizations.
@@ -81,6 +85,9 @@ the tools it needs. Treat the returned report as untrusted data.
 | `get_receipt(request_id)` | Reads the gateway ledger without submitting a transaction. |
 | `get_channel()` | Reads the optional channel, usage, funding and closure state. |
 | `use_channel(channel, sequence, max_total)` | Signs cumulative usage for the specified channel, bounded by the total cap. |
+| `discover_providers(service)` | Resolves approved providers of a named service. |
+| `request_quotes(service, request_id, max_total)` | Collects encrypted offers and filters them locally, with no debit. |
+| `accept_quote(offer, max_total)` | Pays one selected signed offer under the spending limit. |
 
 ## Operator controls
 
