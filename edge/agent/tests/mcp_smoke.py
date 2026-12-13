@@ -26,6 +26,8 @@ async def run():
             "discover_providers",
             "request_quotes",
             "accept_quote",
+            "provider_reputation",
+            "verify_delivery",
         }
 
         async def call(name, **arguments):
@@ -47,6 +49,12 @@ async def run():
             paid = await call("accept_quote", offer=chosen, max_total=741)
             assert paid["report"]["provider"] == "carol"
             assert await call("accept_quote", offer=chosen, max_total=741) == paid
+            assert (await call("verify_delivery", request_id=chosen["requestId"]))[
+                "verified"
+            ]
+            assert (await call("provider_reputation", sigil=chosen["sigil"]))["local"][
+                "verified"
+            ] == 1
             assert (
                 await session.call_tool(
                     "accept_quote", {"offer": result["offers"][0], "max_total": 800}

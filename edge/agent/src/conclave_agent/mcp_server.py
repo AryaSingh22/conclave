@@ -61,4 +61,14 @@ def main():
         """Pay exactly one signed offer. Retry with the same offer and request ID after an interruption."""
         return agent.accept(offer, max_total)
 
+    @server.tool()
+    def provider_reputation(sigil: str) -> dict[str, Any]:
+        """Read native Sigil reputation and separate local delivery outcomes."""
+        return agent.reputation(sigil)
+
+    @server.tool()
+    def verify_delivery(request_id: str) -> dict[str, Any]:
+        """Recheck a confirmed purchase against the configured node without spending."""
+        return agent.verify_delivery(request_id)
+
     server.run(transport="stdio")

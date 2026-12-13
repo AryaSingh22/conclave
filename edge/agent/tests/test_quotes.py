@@ -13,7 +13,7 @@ from starlette.testclient import TestClient
 from conclave_agent.client import Agent
 from conclave_agent.directory import Directory
 from conclave_agent.gateway import Gateway, approve
-from conclave_agent.protocol import Denied, authorize, canonical, digest
+from conclave_agent.protocol import Denied, authorize, canonical, decode, digest, encode
 from conclave_agent.provider import Provider
 from conclave_agent.quotes import (
     CHECKOUT,
@@ -92,19 +92,36 @@ def market(tmp_path, monkeypatch):
     )
     agent = Agent(8402, PAYER, DIRECT, 1100, key)
     agent._get = lambda path, headers=None: client.get(path, headers=headers)
+    agent._post = lambda path, headers: client.post(path, headers=headers)
+    ledger = {}
     wire = []
 
     def route(request):
         if request.url.port == 1517:
+            if request.url.path.endswith("/node_info"):
+                return httpx.Response(
+                    200, json={"default_node_info": {"network": "conclave-dev-1"}}
+                )
+            if "/txs/" in request.url.path:
+                return httpx.Response(200, json=ledger)
+            if request.url.path.endswith("/reputation"):
+                return httpx.Response(
+                    200, json={"reputation": {"sigil_id": SIGIL, "score": "0"}}
+                )
             assert request.url.path == "/conclave/sigil/v1/sigils/" + SIGIL
             return httpx.Response(200, json={"sigil": record})
+        if request.url.path == "/dispatch":
+            statement = provider.attest(decode(request.headers["Delivery-Quote"]))
+            return httpx.Response(
+                200, headers={"Delivery-Statement": encode(statement)}
+            )
         assert str(request.url) == "http://127.0.0.1:18403/quote"
         packet = request.headers["Quote-Request"]
         answer = provider.respond(packet)
         wire.append((packet, answer))
         return httpx.Response(200, headers={"Quote-Response": answer})
 
-    # Replace only outbound directory traffic, keeping the actual ASGI gateway.
+    # Replace outbound node and provider traffic, keeping the actual ASGI gateway.
     transport = httpx.MockTransport(route)
 
     def api(**kwargs):
@@ -122,7 +139,10 @@ def market(tmp_path, monkeypatch):
             HTTPError=httpx.HTTPError,
         ),
     )
+    monkeypatch.setattr("conclave_agent.history.httpx", SimpleNamespace(Client=api))
+    monkeypatch.setattr("conclave_agent.delivery.httpx", SimpleNamespace(Client=api))
     return SimpleNamespace(
+        ledger=ledger,
         agent=agent,
         provider=provider,
         record=record,
@@ -282,4 +302,196 @@ def test_direct_and_market_orders_share_one_idempotency_domain(market):
     with pytest.raises(ValueError, match="403"):
         a.buy(ORDER, 1000)
     assert a.quote()["accepts"][0]["payTo"] == DIRECT
+    assert market.chain.sent == [(PAYEE, 460)]
+
+
+def test_signed_mismatch_requires_approved_recovery(market):
+    a = market.agent
+    bid = a.quotes(SERVICE, ORDER, 800)["offers"][0]
+    market.provider.report = b'{"sample":99}'
+    for _ in range(2):
+        with pytest.raises(ValueError, match="409"):
+            a.accept(bid, 800)
+    assert a.receipt(ORDER)["transaction"] is None
+    assert a.discover(SERVICE)["providers"][0]["history"] == {
+        "verified": 0,
+        "unconfirmed": 0,
+        "mismatched": 1,
+        "requiresApproval": True,
+    }
+    market.provider.report = REPORT
+    retry = a.quotes(SERVICE, ORDER + "-2", 800)["offers"][0]
+    with pytest.raises(ValueError, match="403"):
+        a.accept(retry, 800)
+    assert not market.chain.sent
+    approve(market.db, retry["requestId"], 461, PAYEE)
+    a.accept(retry, 800)
+    reputation = a.reputation(SIGIL)
+    assert reputation["chain"]["score"] == "0"
+    assert reputation["local"] == {
+        "verified": 1,
+        "unconfirmed": 0,
+        "mismatched": 1,
+        "requiresApproval": False,
+    }
+    assert market.chain.sent == [(PAYEE, 460)]
+
+
+def test_outage_replay_and_bad_signature_are_neutral(market, monkeypatch):
+    a = market.agent
+    bid = a.quotes(SERVICE, ORDER, 800)["offers"][0]
+    other = a.quotes(SERVICE, ORDER + "-other", 800)["offers"][0]
+    replay = market.provider.attest(other)
+    forged = {**market.provider.attest(bid), "sha256": "a" * 64}
+
+    def outage(bid):
+        raise httpx.ConnectError("offline")
+
+    for response in (lambda _: replay, lambda _: forged, outage):
+        monkeypatch.setattr(market.provider, "attest", response)
+        with pytest.raises(ValueError, match="403|503"):
+            a.accept(bid, 800)
+    assert not market.chain.sent
+    assert not any(a.reputation(SIGIL)["local"].values())
+
+
+def test_pending_then_interrupted_ack_and_cached_recovery(market, monkeypatch):
+    from conclave_agent.delivery import DELIVERIES, received
+    from conclave_agent.quotes import signed
+
+    a = market.agent
+    bid = a.quotes(SERVICE, ORDER, 800)["offers"][0]
+    with monkeypatch.context() as m:
+        m.setattr(market.chain, "confirm", lambda _: None)
+        with pytest.raises(ValueError, match="202"):
+            a.accept(bid, 800)
+    assert not any(a.reputation(SIGIL)["local"].values())
+    with monkeypatch.context() as m:
+        m.setattr(a, "_post", lambda *args: httpx.Response(503))
+        with pytest.raises(Denied, match="retry the same offer"):
+            a.accept(bid, 800)
+    receipt = a.receipt(ORDER)["receipt"]
+    fields = received(receipt)
+    for ack in (
+        signed(market.provider.key, fields),
+        signed(a.key, {**fields, "height": "123"}),
+    ):
+        assert (
+            a._post(DELIVERIES + ORDER, {"Delivery-Ack": encode(ack)}).status_code
+            == 403
+        )
+    assert a._get(DELIVERIES + ORDER).status_code == 403
+    assert a.reputation(SIGIL)["local"]["unconfirmed"] == 1
+    entry, _ = market.directory.entries[SIGIL]
+    market.directory.entries[SIGIL] = (entry, b"{}")
+    monkeypatch.setattr(
+        market.provider, "attest", lambda _: pytest.fail("second dispatch")
+    )
+    paid = a.accept(bid, 800)
+    assert paid["report"] == json.loads(REPORT)
+    assert paid == a.accept(bid, 800)
+    assert market.chain.sent == [(PAYEE, 460)]
+    assert a.reputation(SIGIL)["local"] == {
+        "verified": 1,
+        "unconfirmed": 0,
+        "mismatched": 0,
+        "requiresApproval": False,
+    }
+
+
+def test_no_ack_for_changed_content(market, monkeypatch):
+    a = market.agent
+    bid = a.quotes(SERVICE, ORDER, 800)["offers"][0]
+    original = a._get
+
+    def corrupt(path, headers=None):
+        response = original(path, headers)
+        if path == CHECKOUT:
+            return httpx.Response(200, content=b"{}", headers=response.headers)
+        return response
+
+    monkeypatch.setattr(a, "_get", corrupt)
+    with pytest.raises(Denied, match="invalid receipt or report"):
+        a.accept(bid, 800)
+    assert a.reputation(SIGIL)["local"]["unconfirmed"] == 1
+
+
+def test_reverify_against_node_and_reject_unrelated_payment(market):
+    from copy import deepcopy
+
+    from conclave_agent.delivery import memo, verify_purchase
+
+    a = market.agent
+    bid = a.quotes(SERVICE, ORDER, 800)["offers"][0]
+    paid = a.accept(bid, 800)
+    receipt = paid["receipt"]
+    txhash = receipt["transaction"]
+    commitment = memo(receipt["extra"]["dispatch"])
+    assert digest(commitment.encode()).upper() == txhash
+    body = {
+        "memo": commitment,
+        "messages": [
+            {
+                "@type": "/cosmos.bank.v1beta1.MsgSend",
+                "from_address": PAYER,
+                "to_address": PAYEE,
+                "amount": [{"amount": "460", "denom": "uusdc"}],
+            }
+        ],
+    }
+    fee = {"amount": [{"denom": "uusdc", "amount": "1"}]}
+    outcome = {"txhash": txhash, "code": 0, "height": "22"}
+    market.ledger.update(
+        tx={"body": body, "auth_info": {"fee": fee}}, tx_response=outcome
+    )
+    assert a.verify_delivery(ORDER)["transaction"] == txhash
+    for obj, field, value in [
+        (body, "memo", ""),
+        (body, "messages", body["messages"] * 2),
+        (body["messages"][0], "to_address", DIRECT),
+        (fee, "amount", []),
+        (fee, "granter", DIRECT),
+        (outcome, "height", "21"),
+        (outcome, "code", 1),
+        (outcome, "txhash", "A" * 64),
+    ]:
+        original = obj.get(field)
+        obj[field] = value
+        with pytest.raises(Denied):
+            verify_purchase(paid, 1517)
+        obj[field] = original
+    for path in [
+        ("report", "sample"),
+        ("acknowledgement", "signature"),
+        ("receipt", "amount"),
+        ("receipt", "extra", "dispatch", "signature"),
+        ("receipt", "extra", "providerQuote", "signature"),
+    ]:
+        copy = deepcopy(paid)
+        obj = copy
+        for key in path[:-1]:
+            obj = obj[key]
+        obj[path[-1]] = "changed"
+        with pytest.raises(Denied):
+            verify_purchase(copy, 1517)
+
+
+def test_late_ack_cannot_clear_newer_mismatch(market, monkeypatch):
+    a = market.agent
+    first = a.quotes(SERVICE, ORDER, 800)["offers"][0]
+    with monkeypatch.context() as m:
+        m.setattr(a, "_post", lambda *args: httpx.Response(503))
+        with pytest.raises(Denied, match="retry the same offer"):
+            a.accept(first, 800)
+    second = a.quotes(SERVICE, ORDER + "-2", 800)["offers"][0]
+    market.provider.report = b"{}"
+    with pytest.raises(ValueError, match="409"):
+        a.accept(second, 800)
+    a.accept(first, 800)
+    assert a.reputation(SIGIL)["local"] == {
+        "verified": 1,
+        "unconfirmed": 0,
+        "mismatched": 1,
+        "requiresApproval": True,
+    }
     assert market.chain.sent == [(PAYEE, 460)]

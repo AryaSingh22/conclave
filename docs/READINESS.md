@@ -14,7 +14,7 @@ The product phases below are separate from the protocol task numbers.
 | 2 | Python and TypeScript SDKs, MCP tools and x402 client and gateway | [Local reference implementation](../edge/agent/README.md), D-106 |
 | 3 | Metered payment channels, batching and cost benchmarks | [Local contract and benchmark](../edge/channel/README.md), D-107 |
 | 4 | Provider discovery and confidential quotes | [Local directory, encrypted offers and checkout](../edge/agent/PROVIDERS.md), D-108 |
-| 5 | Verifiable delivery and provider reputation | Pending |
+| 5 | Verifiable delivery and provider reputation | [Signed reports, independent verification and local history](../edge/agent/PROVIDERS.md#verify-a-delivery), D-109 |
 | 6 | Independent review, deployment rehearsals and public testnet | Pending |
 
 For example, a delegated account with 500 units left can transfer 450

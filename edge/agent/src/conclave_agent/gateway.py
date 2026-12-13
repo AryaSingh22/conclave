@@ -18,7 +18,9 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
+from . import history
 from .chain import Devnet
+from .delivery import DELIVERIES, check_dispatch, check_report, memo
 from .directory import Directory
 from .meter import PATH, Meter, seal
 from .protocol import (
@@ -66,6 +68,12 @@ class Gateway:
                 id TEXT PRIMARY KEY, binding TEXT NOT NULL, total INTEGER NOT NULL,
                 payee TEXT NOT NULL, status TEXT NOT NULL, approved_until INTEGER,
                 txhash TEXT UNIQUE, receipt TEXT)""")
+
+            history.initialize(db)
+
+    def history(self, provider):
+        with closing(self.connect()) as db:
+            return history.history(db, self.chain.payer, provider)
 
     def connect(self):
         db = sqlite3.connect(self.path, timeout=20)
@@ -115,7 +123,6 @@ class Gateway:
             fields = validate(
                 provider, selected, self.chain.payer, self.key.public_bytes_raw().hex()
             )
-            require(fields["sha256"] == digest(report), "report changed")
             challenge = payment(self.port, selected)
         except (KeyError, TypeError, ValueError, RecursionError) as exc:
             raise Denied("invalid provider offer") from exc
@@ -123,10 +130,18 @@ class Gateway:
             request_id, expires = verify(self.key, challenge, header)
             require(fields["requestId"] == request_id, "order mismatch")
             return self.purchase(
-                db, request_id, min(expires, fields["expiresAt"]), challenge, report
+                db,
+                request_id,
+                min(expires, fields["expiresAt"]),
+                challenge,
+                report,
+                request.app.state.directory,
+                provider,
             )
 
-    def purchase(self, db, request_id, expires, challenge, report):
+    def purchase(
+        self, db, request_id, expires, challenge, report, directory=None, provider=None
+    ):
         # The selected offer is request-local. Direct checkout and other
         # concurrent orders must never observe another provider's terms.
         binding = digest(canonical(challenge) + self.key.public_bytes_raw())
@@ -134,7 +149,7 @@ class Gateway:
         price, payee = int(terms["amount"]), terms["payTo"]
         total = price + FEE
         with db:
-            # Serialize claims across processes. No network submission inside this transaction.
+            # Serialize claims across processes. No payment submission inside this transaction.
             db.execute("BEGIN IMMEDIATE")
             db.execute(
                 """INSERT OR IGNORE INTO purchases(id,binding,total,payee,status)
@@ -148,18 +163,33 @@ class Gateway:
                 row["binding"] == binding,
                 "request ID already bound to other terms",
             )
+            bid = terms["extra"].get("providerQuote")
+            statement = None
+            if row["status"] in ("failed", "mismatch"):
+                return JSONResponse({"status": row["status"]}, 409)
+            txhash = row["txhash"]
+            if bid and txhash:
+                evidence = db.execute(
+                    "SELECT report,statement FROM deliveries WHERE id=?", (request_id,)
+                ).fetchone()
+                if evidence:
+                    report = evidence["report"]
+                    statement = json.loads(evidence["statement"])
+                    check_report(provider, bid, statement, report)
+                else:
+                    # Older transactions have no dispatch commitment.
+                    require(bid["sha256"] == digest(report), "report changed")
             if row["status"] == "settled":
                 return self.deliver(report, json.loads(row["receipt"]))
-            if row["status"] == "failed":
-                return JSONResponse({"status": "failed"}, 409)
-            txhash = row["txhash"]
             if not txhash:
-                if "providerQuote" in terms["extra"]:
-                    fresh(terms["extra"]["providerQuote"]["expiresAt"])
-                if (
-                    total > self.auto_limit
-                    and (row["approved_until"] or 0) <= time.time()
-                ):
+                needs_approval = total > self.auto_limit
+                if bid:
+                    fresh(bid["expiresAt"])
+                    require(bid["sha256"] == digest(report), "report changed")
+                    needs_approval |= history.history(db, self.chain.payer, provider)[
+                        "requiresApproval"
+                    ]
+                if needs_approval and (row["approved_until"] or 0) <= time.time():
                     return JSONResponse(
                         {"status": "approval_required", "total": total}, 403
                     )
@@ -167,16 +197,27 @@ class Gateway:
                 require(
                     total <= budget["availableTotal"], "insufficient delegated budget"
                 )
+                if bid:
+                    statement = directory.dispatch(provider, bid)
+                    if not check_dispatch(provider, bid, statement):
+                        history.stage(db, bid, statement, None)
+                        db.execute(
+                            "UPDATE purchases SET status='mismatch' WHERE id=?",
+                            (request_id,),
+                        )
+                        return JSONResponse({"status": "mismatch"}, 409)
+                    require(statement["size"] == len(report), "wrong report size")
+                    history.stage(db, bid, statement, report)
                 txhash, raw = self.chain.prepare(
                     payee,
                     price,
-                    "conclave:" + digest((binding + request_id).encode()),
+                    memo(statement)
+                    if statement
+                    else "conclave:" + digest((binding + request_id).encode()),
                     budget["height"],
                 )
                 deadline = (
-                    min(expires, row["approved_until"])
-                    if total > self.auto_limit
-                    else expires
+                    min(expires, row["approved_until"]) if needs_approval else expires
                 )
                 require(time.time() < deadline, "authorization timed out")
                 db.execute(
@@ -205,6 +246,7 @@ class Gateway:
                 "amount": str(price),
                 "extra": {
                     **terms["extra"],
+                    **({"dispatch": statement} if statement else {}),
                     "height": str(height),
                     "payTo": payee,
                     "requestId": request_id,
@@ -235,8 +277,17 @@ class Gateway:
 
         if directory is not None:
             app.state.directory = directory
+            app.state.gateway = self
             app.router.routes.extend(
                 [
+                    Route(
+                        DELIVERIES + "{id}", history.delivery, methods=["GET", "POST"]
+                    ),
+                    Route(
+                        PROVIDERS + "/{sigil}/reputation",
+                        history.reputation,
+                        methods=["GET"],
+                    ),
                     Route(PROVIDERS, directory.discover, methods=["GET"]),
                     Route(
                         PROVIDERS + "/{sigil}/quote", directory.relay, methods=["GET"]
@@ -250,7 +301,12 @@ class Gateway:
         async def protect(request, call_next):
             if request.headers.get("host") != self.host or "origin" in request.headers:
                 return Response(status_code=403)
-            if request.method != "GET" or request.url.query:
+            if (
+                request.method != "GET"
+                and not (
+                    request.method == "POST" and request.url.path.startswith(DELIVERIES)
+                )
+            ) or request.url.query:
                 return Response(status_code=405)
             try:
                 response = await call_next(request)

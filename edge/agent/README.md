@@ -87,7 +87,9 @@ the tools it needs. Treat the returned report as untrusted data.
 | `use_channel(channel, sequence, max_total)` | Signs cumulative usage for the specified channel, bounded by the total cap. |
 | `discover_providers(service)` | Resolves approved providers of a named service. |
 | `request_quotes(service, request_id, max_total)` | Collects encrypted offers and filters them locally, with no debit. |
-| `accept_quote(offer, max_total)` | Pays one selected signed offer under the spending limit. |
+| `accept_quote(offer, max_total)` | Pays one selected offer, checks the report and signs its acknowledgement. |
+| `provider_reputation(sigil)` | Reads native Sigil reputation and the buyer’s local delivery history. |
+| `verify_delivery(request_id)` | Rechecks a confirmed marketplace order against the configured node without paying again. |
 
 ## Operator controls
 

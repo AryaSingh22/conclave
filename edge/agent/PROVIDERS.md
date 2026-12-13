@@ -37,7 +37,8 @@ on either purchase. To spend at most 461 on the cheaper option, run the
 following within three minutes.
 
 ```bash
-jq -e '.offers[0]' "$orders/$id.json" | conclave-agent accept 461
+jq -e '.offers[0]' "$orders/$id.json" | conclave-agent accept 461 > "$orders/$id.paid.json"
+jq '.report' "$orders/$id.paid.json"
 conclave-agent receipt "$id"
 conclave-agent budget
 ```
@@ -49,13 +50,68 @@ Ctrl+C in the first terminal stops the gateway, both providers and the
 node and removes the temporary chain, keys and ledger. The private quote
 file in your second terminal remains under your control.
 
+## Verify a delivery
+
+Keep the local chain running. The saved purchase includes the report,
+the payment receipt with the signed offer and dispatch, and the buyer’s
+signed acknowledgement. Keep the file private. A verifier needs the file
+and a trusted local node with transaction indexing. It needs no wallet,
+agent key or gateway. The demo node listens on port 1517.
+
+```bash
+conclave-verify --api-port 1517 < "$orders/$id.paid.json"
+conclave-agent verify_delivery "$id"
+sigil=$(jq -r '.offers[0].sigil' "$orders/$id.json")
+conclave-agent reputation "$sigil"
+```
+
+The first command verifies the export. The second asks the gateway to
+check its own stored copy. Both verify the current Sigil document, the
+provider’s signatures, the canonical JSON report, the buyer key from the
+offer and the transaction on `conclave-dev-1`. The transaction must have
+succeeded at the claimed height with the exact transfer, fee and dispatch
+commitment. Verification returns `verified: true` on success. An altered
+report, missing signature, unavailable record or changed identity prevents
+verification. Preserve the original export to avoid changing numeric
+values during JSON conversion.
+
+Before the first transfer the provider signs the current report digest,
+size and hash of the selected offer. The gateway checks its own copy,
+saves the bytes and signed statement with the transaction hash, then
+submits payment. Only the dispatch commitment appears in the memo. The
+SDK checks the returned bytes and signs an acknowledgement covering that
+commitment, transaction hash and height. A lost acknowledgement can leave
+a payment settled. Repeat the same offer to finish confirmation.
+
+### Read provider history
+
+Discovery includes a `history` object per provider. The reputation command
+returns that history under `local` and the native Sigil record under
+`chain`. Local counts apply to this gateway ledger, delegated payer,
+Sigil and service. Each order counts once.
+
+| Field | Meaning |
+| --- | --- |
+| `verified` | A settled order with a valid buyer acknowledgement. |
+| `unconfirmed` | Payment settled but an acknowledgement is still missing. |
+| `mismatched` | The provider signed a different digest for the same offer. The gateway refused the payment. |
+| `requiresApproval` | A signed mismatch requires operator approval until a later order is confirmed. Normal amount limits still apply. |
+
+An outage, invalid signature or stale gateway copy gives no reputation
+penalty. A mismatch is final for that order. Resolve the discrepancy,
+obtain a fresh offer and use the operator approval process below. Direct
+bank sends do not change the native score or its settlement and dispute
+counts. The gateway keeps local history separate from those chain events.
+
 ## Agent interfaces
 
 | Action | Python and TypeScript method | MCP tool |
 | --- | --- | --- |
 | List approved providers | `discover(service)` | `discover_providers` |
 | Collect offers without paying | `quotes(service, id, cap)` | `request_quotes` |
-| Pay the selected offer | `accept(offer, cap)` | `accept_quote` |
+| Pay and acknowledge the report | `accept(offer, cap)` | `accept_quote` |
+| Inspect provider history | `reputation(sigil)` | `provider_reputation` |
+| Recheck the purchase | `verify_delivery(id)` or `verifyDelivery(id)` | `verify_delivery` |
 
 Use `Agent.from_env()` in Python or `Agent.fromEnv()` in Node.js. Await
 TypeScript methods. The MCP request takes `service`, `request_id` and
@@ -82,8 +138,11 @@ check the receipt first and retry the original offer. Once the gateway has
 saved a transaction hash, an expired offer can only reconcile that hash.
 A new charge requires a live signature. If an unpaid approval expires,
 confirm there is no submitted transaction before starting a new order.
-A missing provider record or changed report can prevent redelivery. Keep
-the gateway ledger and original report files available during recovery.
+New orders with a transaction hash use the saved report even if the
+quote service is offline. Keep the gateway ledger, buyer key and provider
+configuration available. A missing or changed Sigil can prevent recovery.
+Orders from older gateways lack a signed dispatch. Use the original
+client for those orders. They earn no delivery credit.
 
 ## Register providers
 
@@ -102,7 +161,8 @@ prices, order files and database. The public record contains no price.
    provider. The public service name is a lowercase ASCII identifier.
 3. Run `conclave-provider --identity seller.key serve --sigil ID --agent-public-key HEX --price-file seller.price --report seller.json`.
    Only the public buyer key is used. The quote service needs no chain
-   wallet. The provider reads its configuration at startup.
+   wallet. The provider reads its configuration at startup and
+   reads the report again before dispatch.
 4. Add the provider to an operator-controlled JSON list. Each entry contains
    a 64-character lowercase hex Sigil ID in `sigil`, its controller address
    in `payTo`, an integer `port` and a `report` path relative to that file.
@@ -136,13 +196,18 @@ At checkout the buyer signs the selected offer in a Conclave payment
 envelope. The gateway learns that offer. The resulting bank transfer
 reveals the accounts and amount on chain. A loopback receipt lookup can
 also disclose the accepted terms. This demo supplies static JSON reports
-and uses local HTTP on a trusted machine. It offers no private settlement,
-independent delivery proof, dispute handling or provider reputation.
+and uses local HTTP on a trusted machine. The selected offer travels to
+the provider on this connection. The gateway database contains report
+copies and signed evidence. Protect it like the exports. The proof checks
+the agreed content and acknowledgement. It cannot establish factual
+accuracy or prove that a human read the report. The gateway still controls
+delivery. There is no escrow, automatic refund or dispute process here.
 
 ## Repeat the checks
 
 From `edge/agent` run `bash tests/localnet.sh --market` with the interactive
 demo stopped. It tests Python checkout across a restart, TypeScript quote
 verification, MCP selection of the higher bid, conflicting-order refusal,
-one offline provider and both merchant balances. Run the client and gateway tests with
+independent verification, report tampering, a signed mismatch, one
+offline provider and both merchant balances. Run the client and gateway tests with
 `uv run --locked pytest -q` and `npm test --prefix typescript`.

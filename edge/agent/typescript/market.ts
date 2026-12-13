@@ -11,4 +11,6 @@ await assert.rejects(agent.accept({ ...offers[0], amount: 1 }, 461), /invalid pr
 const paid = await agent.accept(offers[0], 461);
 assert.equal(paid.report.provider, "operator");
 assert.deepEqual(await agent.accept(offers[0], 461), paid);
+assert.equal((await agent.verifyDelivery(offers[0].requestId)).verified, true);
+assert.equal((await agent.reputation(offers[0].sigil)).local.verified, 2);
 console.log("PASS TypeScript encrypted quotes, price cap and replay");
