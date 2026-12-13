@@ -1,0 +1,42 @@
+rule_files:
+  - epoch.rules.yml
+evaluation_interval: 15s
+tests:
+  - interval: 15s
+    input_series:
+      - series: 'up{job="conclave-validators",instance="node0"}'
+        values: '1 1 1 1 1 1 1 1'
+      - series: 'conclave_epoch_probe_timestamp_seconds{job="conclave-validators",instance="node0"}'
+        values: '0 15 30 45 45 45 45 45'
+      - series: 'conclave_epoch_state{job="conclave-validators",instance="node0",state="plaintext"}'
+        values: '1 0 0 0 0 0 0 0'
+      - series: 'conclave_epoch_state{job="conclave-validators",instance="node0",state="degraded"}'
+        values: '0 0 1 0 0 0 0 0'
+    alert_rule_test:
+      - eval_time: 0s
+        alertname: ConclaveEpochPlaintext
+        exp_alerts:
+          - exp_labels: {instance: node0, job: conclave-validators, state: plaintext, severity: critical}
+            exp_annotations:
+              summary: "Epoch zero on node0. Pause confidential submissions."
+      - eval_time: 15s
+        alertname: ConclaveEpochPlaintext
+        exp_alerts: []
+      - eval_time: 30s
+        alertname: ConclaveKeyRotationFailed
+        exp_alerts:
+          - exp_labels: {instance: node0, job: conclave-validators, state: degraded, severity: critical}
+            exp_annotations:
+              summary: "Key rotation failed on node0. Check DKG registration and recovery."
+      - eval_time: 45s
+        alertname: ConclaveKeyRotationFailed
+        exp_alerts: []
+      - eval_time: 45s
+        alertname: ConclaveEpochUnknown
+        exp_alerts: []
+      - eval_time: 105s
+        alertname: ConclaveEpochUnknown
+        exp_alerts:
+          - exp_labels: {instance: node0, job: conclave-validators, severity: critical}
+            exp_annotations:
+              summary: "Missing or stale Conclave epoch observation. Check the node and the probe."

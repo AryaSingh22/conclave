@@ -20,6 +20,11 @@ The working tree uses Go 1.26.5, Cosmos SDK v0.53.9, CometBFT v0.38.27,
 ibc-go v10.7.0, wasmd v0.60.11 and Block SDK v2.1.5. The SDK family migration
 is in progress. Check `go.mod` for the exact build inputs.
 
+Run `make testnet-rehearsal` on an isolated Linux host to check four
+local validators through bootstrap, an encrypted swap, a failed key
+rotation and recovery. The [runbook](docs/TESTNET_REHEARSAL.md) covers
+alerts, evidence and the remaining public launch requirements.
+
 ## Try an agent purchase
 
 The [agent quickstart](edge/agent/README.md) starts a disposable devnet and

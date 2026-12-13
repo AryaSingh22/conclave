@@ -12,6 +12,7 @@
 #   - (with FAULTY_NODE set) a faulty dealer is excluded by the justification
 #     round and the chain does NOT halt (B2 live).
 # RUN_E2E=1 runs the encrypted swap and F-4 check before stopping the nodes.
+# RUN_DRILL=1 checks bootstrap alerts, missed DKG registration and recovery.
 # LOCALNET4_BASE must be empty. Use a fresh path for each run.
 # CONCLAVE_DEMO_BIN optionally points to a prebuilt demo.
 #
@@ -19,6 +20,12 @@
 #   FAULTY_NODE=<0..3>   make that node submit a faulty deal + refuse to justify
 #   KEEP_RUNNING=1       leave the nodes running after the checks (for the e2e)
 set -euo pipefail
+umask 077
+REPO="$(cd "$(dirname "$0")/.." && pwd)"
+if [[ ${RUN_DRILL:-} == 1 ]]; then
+  [[ -z ${FAULTY_NODE:-} && ${KEEP_RUNNING:-} != 1 ]] || { echo "Use a fresh non-faulty drill with cleanup" >&2; exit 1; }
+  source "$REPO/scripts/rotation_drill.sh"
+fi
 
 BASE="${LOCALNET4_BASE:-$HOME/.conclave4}"
 CHAIN_ID="conclave-dev-1"
@@ -142,6 +149,14 @@ done
 # 7. start every node with the in-process DKG daemon (one optionally faulty).
 echo "== starting $N validators (faulty node: ${FAULTY_NODE:-none}) =="
 PIDS=()
+cleanup() {
+  if [[ ${KEEP_RUNNING:-} != 1 && ${#PIDS[@]} -gt 0 ]]; then
+    kill "${PIDS[@]}" 2>/dev/null || true
+    wait || true
+  fi
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
 for i in $(seq 0 $((N-1))); do
   H=$(home "$i")
   FAULT=""
@@ -151,7 +166,9 @@ for i in $(seq 0 $((N-1))); do
   PIDS+=($!)
 done
 echo "${PIDS[@]}" > "$BASE/pids"
-trap 'if [ "${KEEP_RUNNING:-}" != "1" ]; then kill ${PIDS[*]} 2>/dev/null || true; fi' EXIT
+if [[ ${RUN_DRILL:-} == 1 ]]; then
+  observe_epoch 1 25
+fi
 
 RPC0="tcp://127.0.0.1:$(rpcport 0)"
 
@@ -169,6 +186,10 @@ for _ in $(seq 1 120); do
 done
 [ "$ACTIVE" = "1" ] || { echo "FAIL: epoch 1 did not reach ACTIVE"; tail -40 "$H0/node.log"; exit 1; }
 echo "epoch 1 ACTIVE ✓"
+if [[ ${RUN_DRILL:-} == 1 ]]; then
+  observe_epoch 0 10
+  jq -e '.epoch==1 and .members==4 and .threshold==3' <<<"$EPOCH_REPORT" >/dev/null
+fi
 
 # 9. app-hash agreement across all 4 nodes at a settled height (no divergence at
 #    the boundary/rotation — the D-068/D-069 sim-boundary gap closure). A divergent
@@ -197,7 +218,6 @@ check_agreement
 # 10. optional inline e2e + F-4 adversary (RUN_E2E=1), all in this one invocation
 #     so node processes need not survive across separate calls.
 if [ "${RUN_E2E:-}" = "1" ]; then
-  REPO="$(cd "$(dirname "$0")/.." && pwd)"
   DEMO="${CONCLAVE_DEMO_BIN:-$BASE/conclave-demo}"
   if [ -z "${CONCLAVE_DEMO_BIN:-}" ]; then
     echo "== building conclave-demo =="
@@ -217,6 +237,10 @@ if [ "${RUN_E2E:-}" = "1" ]; then
   done
   (( LATEST >= END_H + 3 )) || { echo "FAIL: chain stopped after demo"; exit 1; }
   check_agreement
+fi
+
+if [[ ${RUN_DRILL:-} == 1 ]]; then
+  rotation_drill
 fi
 
 echo

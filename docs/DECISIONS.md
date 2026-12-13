@@ -7576,3 +7576,40 @@ exports contain private data. Verification depends on the current Sigil
 and an indexed transaction. It establishes agreement on report bytes,
 subject to trust in the keys and node. Report truth, escrow, refunds and
 public reputation for bank transfers remain outside this workflow.
+
+## D-110 — Rehearse key rotation and recovery before public deployment
+
+**Scope.** The local part of the sixth agent payments milestone adds
+operator tooling and a review brief. Consensus rules and the agent
+payment paths remain unchanged. The [review brief](AGENT_REVIEW.md)
+extends the original scope to the code at `d19cfd2`, which has the
+same Git tree as the Phase 5 merge `9234099`. An independent review
+still requires an external reviewer and a frozen engagement revision.
+
+**Detection.** The probe uses local RPC for chain identity, freshness and
+sync state, then queries epoch state at a shared height through REST.
+An active record alone can hide a failed rotation. The first failed
+successor leaves the older key in service until a later success, so the
+probe also reads that successor. The four states distinguish plaintext
+bootstrap, an active key, failed rotation and incomplete observations.
+This is a read-only operational alarm. A missing epoch boundary without
+a successor, detailed DKG telemetry and enforcement at submission are
+separate work.
+
+**Exercise.** A disposable four-validator network watches the plaintext
+alarm clear, executes the encrypted swap and checks early reveal refusal.
+One validator then restarts without its DKG daemon. Consensus continues
+with too few registrations for a new committee. The drill requires a
+degraded signal, recovery to a different key and matching committed
+state across all four nodes. The report requires a header after each of
+the last two observations, since a header at H commits state from H−1.
+The [runbook](TESTNET_REHEARSAL.md) records the conditions and limitations.
+
+**Local measurement.** With four validators and threshold three,
+`TestRevealCostWithinBound` measured 433.96 ms for 64 combines, about
+6.78 ms per intent. Its 300 ms local budget gives a rough limit of 44.
+We retained the existing 25-intent drill cap. Public sizing must be
+repeated on the selected hardware at the actual committee size.
+The five determinism seeds matched across isolated passes and reproduced
+the earlier application hashes. Local recovery, the source inventory
+and a hosted build do not establish public deployment readiness.

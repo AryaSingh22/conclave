@@ -16,11 +16,8 @@ name: ci
 # never being checked against the artifact — occurring a second time inside the
 # same plan.
 #
-# HONEST LIMIT, and it must not be quietly dropped later: at authoring time this
-# workflow had never executed. Push requires a credential this environment
-# cannot release non-interactively, so it was verified by running every step
-# locally, in order, on the shipping tree — and NOT by observing a hosted run.
-# The first hosted run is owed; until it is green, treat this file as unproven.
+# A push build can pass with vector and rehearsal skipped. Use workflow_dispatch
+# for a release candidate and check both jobs for the same commit.
 
 on:
   push:
@@ -103,15 +100,16 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y jq patchelf
-      - name: Build the package and replay an encrypted swap
-        shell: bash
+      - name: Validate validator alerts without starting a service
         run: |
-          set -euo pipefail
-          pkg=$(make --silent package-linux)
-          (cd "$pkg" && sha256sum -c SHA256SUMS)
-          export LOCALNET4_BASE="$(mktemp -d)"
-          export CONCLAVED_BIN="$pkg/conclaved" CONCLAVE_DEMO_BIN="$pkg/conclave-demo"
-          RUN_E2E=1 bash scripts/localnet4.sh
+          cd "$RUNNER_TEMP"
+          apt-get download prometheus
+          dpkg-deb -x prometheus_*.deb prom-tools
+          cd "$GITHUB_WORKSPACE"
+          "$RUNNER_TEMP/prom-tools/usr/bin/promtool" check rules ops/epoch.rules.yml
+          "$RUNNER_TEMP/prom-tools/usr/bin/promtool" test rules ops/epoch.test.yml
+      - name: Rehearse bootstrap, encrypted swap, failed rotation and recovery
+        run: make testnet-rehearsal
 
   agent-payments:
     runs-on: ubuntu-latest

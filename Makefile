@@ -35,6 +35,12 @@ package-linux: build
 	go build $(BUILD_FLAGS) -o build/conclave-demo ./cmd/conclave-demo
 	bash scripts/package_linux.sh
 
+# Disposable local chain only. Run on an isolated Linux host.
+.PHONY: testnet-rehearsal
+testnet-rehearsal:
+	@pkg=$$($(MAKE) --no-print-directory --silent package-linux) && \
+		bash scripts/testnet_rehearsal.sh "$$pkg"
+
 test:
 	go test -count=1 ./...
 
@@ -61,6 +67,7 @@ lint: lint-tools
 # It is SEPARATE from `lint` because the linter has measured positional blind
 # spots — see the header of .golangci.yml and D-099. Part of CI on every push.
 guards:
+	python3 -B scripts/test_epoch_guard.py
 	python3 -B scripts/test_marker_owners.py
 	python3 scripts/marker_owners.py
 	bash scripts/determinism_guards.sh

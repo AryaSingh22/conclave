@@ -1280,6 +1280,11 @@ task's NARROWING edits as the trigger to re-check every item pointed at it
       all**, while four criteria across three documents required it — FLAG P3-B's
       shape recurring inside the same plan. New tasks **3.13/3.14/3.15/3.16**.
 
+- [ ] **Agent payments roadmap, Phase 6 (D-110).** Local rehearsal and
+      review brief landed on the Phase 5 source at `d19cfd2`. Integration
+      history includes `6d198c3`, `1bc23be`, `39feee1` and `9234099`.
+      See `docs/TESTNET_REHEARSAL.md`. Independent review, a live upgrade
+      and the public multi-host testnet remain open.
 - [x] **Agent payments roadmap, Phase 5 (D-109).** Extend the marketplace
       from `5e718ec` with signed delivery evidence, local buyer history and
       verification against a trusted node. Native reputation stays separate.

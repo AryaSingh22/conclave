@@ -1,8 +1,9 @@
 # Conclave — External Cryptographic Audit Scope (Phase-1 Task 1.8)
 
-**Status:** engagement scope, auditor-facing. Not a build artifact.
-**Audited revision:** `5f5feb8` (Phase-1 BUILD complete; tag the exact commit at
-engagement start).
+**Historical review scope.** The baseline is `5f5feb8`. The independent
+engagement is still pending. See the [agent review brief](AGENT_REVIEW.md)
+for changes since this baseline. Freeze the exact revision at engagement start.
+
 **Gating role:** SPEC §8(d) — this audit gates **mainnet**, not testnet. The
 construction has **no prior audit**. The engagement is scheduled *after* the
 4-validator adversarial localnet (Task 1.7) so the auditor reviews a **working
