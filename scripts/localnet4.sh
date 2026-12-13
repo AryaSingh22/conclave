@@ -11,8 +11,9 @@
 #     closes the D-068/D-069 sim-boundary gap);
 #   - (with FAULTY_NODE set) a faulty dealer is excluded by the justification
 #     round and the chain does NOT halt (B2 live).
-# The encrypted-intent → reveal → clear e2e and the F-4 adversary run from
-# scripts/localnet4_e2e.sh against the network this script leaves running.
+# RUN_E2E=1 runs the encrypted swap and F-4 check before stopping the nodes.
+# LOCALNET4_BASE must be empty. Use a fresh path for each run.
+# CONCLAVE_DEMO_BIN optionally points to a prebuilt demo.
 #
 # Env knobs:
 #   FAULTY_NODE=<0..3>   make that node submit a faulty deal + refuse to justify
@@ -41,8 +42,12 @@ p2pport(){ echo $((26656 + $1*100)); }
 grpcport(){ echo $((9090 + $1*10)); }
 apiport(){ echo $((1317 + $1*10)); }
 
-echo "== resetting $BASE =="
-rm -rf "$BASE"; mkdir -p "$BASE"
+echo "== initializing $BASE =="
+mkdir -p -- "$BASE"
+if [ -n "$(find "$BASE/" -mindepth 1 -maxdepth 1 -print -quit)" ]; then
+  echo "error: use an empty LOCALNET4_BASE to preserve existing node data" >&2
+  exit 1
+fi
 
 # 1. init each node + its own validator account key.
 for i in $(seq 0 $((N-1))); do
@@ -119,8 +124,10 @@ for i in $(seq 0 $((N-1))); do
   H=$(home "$i")
   CT="$H/config/config.toml"; AT="$H/config/app.toml"
   sed -i "s#^laddr = \"tcp://127.0.0.1:26657\"#laddr = \"tcp://127.0.0.1:$(rpcport "$i")\"#" "$CT"
-  sed -i "s#^laddr = \"tcp://0.0.0.0:26656\"#laddr = \"tcp://0.0.0.0:$(p2pport "$i")\"#" "$CT"
+  sed -i "s#^laddr = \"tcp://0.0.0.0:26656\"#laddr = \"tcp://127.0.0.1:$(p2pport "$i")\"#" "$CT"
   sed -i "s#^persistent_peers = \"\"#persistent_peers = \"$PEERS\"#" "$CT"
+  # Four nodes cannot all use the default profiler port.
+  sed -i 's/^pprof_laddr = .*/pprof_laddr = ""/' "$CT"
   sed -i 's/^timeout_commit = .*/timeout_commit = "1s"/' "$CT"
   sed -i 's/^allow_duplicate_ip = .*/allow_duplicate_ip = true/' "$CT"
   sed -i 's/^addr_book_strict = .*/addr_book_strict = false/' "$CT"
@@ -158,7 +165,7 @@ for _ in $(seq 1 120); do
   ID=$(echo "$OUT" | jq -r '.epoch.id // "0"' 2>/dev/null || true)
   H=$($BIN status --node "$RPC0" 2>/dev/null | jq -r '.sync_info.latest_block_height // "?"' 2>/dev/null || echo "?")
   echo "  h=$H epoch=$ID status=${ST:-none}"
-  if [ "$ST" = "EPOCH_STATUS_ACTIVE" ]; then ACTIVE=1; break; fi
+  if [ "$ID" = "1" ] && [ "$ST" = "EPOCH_STATUS_ACTIVE" ]; then ACTIVE=1; break; fi
 done
 [ "$ACTIVE" = "1" ] || { echo "FAIL: epoch 1 did not reach ACTIVE"; tail -40 "$H0/node.log"; exit 1; }
 echo "epoch 1 ACTIVE ✓"
@@ -166,36 +173,56 @@ echo "epoch 1 ACTIVE ✓"
 # 9. app-hash agreement across all 4 nodes at a settled height (no divergence at
 #    the boundary/rotation — the D-068/D-069 sim-boundary gap closure). A divergent
 #    node would have halted consensus; we additionally compare app_hash directly.
-CHECK_H=$($BIN status --node "$RPC0" 2>/dev/null | jq -r '.sync_info.latest_block_height')
-CHECK_H=$((CHECK_H-2))
-echo "== app-hash agreement across $N nodes at height $CHECK_H =="
-REF=""
-for i in $(seq 0 $((N-1))); do
-  AH=$($BIN query block --type=height "$CHECK_H" --node "tcp://127.0.0.1:$(rpcport "$i")" --output json 2>/dev/null \
-        | jq -r '.header.app_hash // .block.header.app_hash // empty' 2>/dev/null || true)
-  echo "  node$i app_hash=$AH"
-  if [ -z "$REF" ]; then REF="$AH"; elif [ "$AH" != "$REF" ]; then echo "FAIL: app-hash divergence node$i"; exit 1; fi
-done
-echo "all $N nodes agree on app_hash at height $CHECK_H ✓"
+check_agreement() {
+  local CHECK_H REF AH i
+  CHECK_H=$($BIN status --node "$RPC0" 2>/dev/null | jq -r '.sync_info.latest_block_height')
+  [[ "$CHECK_H" =~ ^[0-9]+$ ]] && (( CHECK_H > 2 )) || { echo "FAIL: invalid block height"; exit 1; }
+  CHECK_H=$((CHECK_H-2))
+  echo "== app-hash agreement across $N nodes at height $CHECK_H =="
+  REF=""
+  for i in $(seq 0 $((N-1))); do
+    AH=$($BIN query block --type=height "$CHECK_H" --node "tcp://127.0.0.1:$(rpcport "$i")" --output json 2>/dev/null \
+          | jq -r '.header.app_hash // .block.header.app_hash // empty' 2>/dev/null || true)
+    if [ -z "$AH" ]; then
+      echo "FAIL: node$i returned no app hash at height $CHECK_H" >&2
+      exit 1
+    fi
+    echo "  node$i app_hash=$AH"
+    if [ -z "$REF" ]; then REF="$AH"; elif [ "$AH" != "$REF" ]; then echo "FAIL: app-hash divergence node$i"; exit 1; fi
+  done
+  echo "all $N nodes agree on app_hash at height $CHECK_H ✓"
+}
+check_agreement
 
 # 10. optional inline e2e + F-4 adversary (RUN_E2E=1), all in this one invocation
 #     so node processes need not survive across separate calls.
 if [ "${RUN_E2E:-}" = "1" ]; then
   REPO="$(cd "$(dirname "$0")/.." && pwd)"
-  DEMO="$BASE/conclave-demo"
-  echo "== building conclave-demo =="
-  (cd "$REPO" && "${GO:-/usr/local/go/bin/go}" build -o "$DEMO" ./cmd/conclave-demo)
+  DEMO="${CONCLAVE_DEMO_BIN:-$BASE/conclave-demo}"
+  if [ -z "${CONCLAVE_DEMO_BIN:-}" ]; then
+    echo "== building conclave-demo =="
+    (cd "$REPO" && "${GO:-go}" build -o "$DEMO" ./cmd/conclave-demo)
+  fi
   G0ADDR="localhost:$(grpcport 0)"
   echo "== veil-e2e: encrypted intent -> reveal -> clear =="
   CONCLAVED_HOME="$H0" CONCLAVE_GRPC="$G0ADDR" CONCLAVE_CHAIN_ID="$CHAIN_ID" "$DEMO" veil-e2e
   echo "== veil-f4-adversary: a modified validator cannot decrypt pre-ordering =="
   CONCLAVE_ADVERSARY_HOME="$H0" CONCLAVED_HOME="$H0" CONCLAVE_GRPC="$G0ADDR" CONCLAVE_CHAIN_ID="$CHAIN_ID" "$DEMO" veil-f4-adversary
+  # Check a header that commits the state after the demo.
+  END_H=$($BIN status --node "$RPC0" | jq -er '.sync_info.latest_block_height')
+  for _ in $(seq 1 30); do
+    sleep 1
+    LATEST=$($BIN status --node "$RPC0" | jq -er '.sync_info.latest_block_height')
+    if (( LATEST >= END_H + 3 )); then break; fi
+  done
+  (( LATEST >= END_H + 3 )) || { echo "FAIL: chain stopped after demo"; exit 1; }
+  check_agreement
 fi
 
 echo
 echo "LOCALNET4 OK — epoch 1 ACTIVE, $N nodes in consensus, no app-hash divergence"
 if [ "$FAULTY_NODE" != "" ]; then
-  echo "  (faulty node $FAULTY_NODE was excluded by the justification round; chain did not halt)"
+  echo "  (fault injection requested on node $FAULTY_NODE. Check the round logs for exclusion.)"
 fi
 if [ "${KEEP_RUNNING:-}" = "1" ]; then
   echo "nodes left running (KEEP_RUNNING=1). node0 grpc=localhost:$(grpcport 0) rpc=$RPC0 home=$H0"

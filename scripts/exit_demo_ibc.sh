@@ -35,8 +35,8 @@ export PATH="$(go env GOPATH)/bin:$PATH"
 
 # The relayer is a TOOL, not a dependency of the chain: `go install pkg@version`
 # builds it in its own module and never touches conclave's go.mod/go.sum. Its
-# own pins (SDK v0.50.11, ibc-go v8.2.0, CometBFT v0.38.12) sit on the same
-# major line as ours.
+# own pins (SDK v0.50.11, ibc-go v8.2.0, CometBFT v0.38.12) predate D-104.
+# Rehearse the relayer separately before relying on it with ibc-go v10.
 #
 # NOTE: installed this way the binary reports an EMPTY version string
 # (`rly version` prints version: "") because `go install` sets no ldflags — so

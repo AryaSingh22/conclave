@@ -347,9 +347,7 @@ func (k Keeper) RevealSealed(ctx sdk.Context) error {
 		// declared spend_commitment WITHOUT reading give legs (uniform in stub
 		// and encrypted mode); the Reveal now reads the real give legs and turns
 		// the intent INVALID — exactly like a malformed payload (50% slash,
-		// D-040) — if its actual coin give exceeds the commitment in ANY denom
-		// (under-declaration). Over/exact declaration and coin-give-free intents
-		// (data/svc-only, the F-3 boundary) pass to OPEN.
+		// D-040) — if the revealed offer exceeds its authorization (D-105).
 		exceeds, err := k.giveExceedsCommitment(ctx, rec, payload)
 		if err != nil {
 			return err
@@ -560,9 +558,8 @@ func (k Keeper) ExpireOpen(ctx sdk.Context) error {
 
 // settleRefund applies the EXPIRED/CANCELLED/CONCLUDED settlement (SPEC §5.2
 // "bond refunded"; §6.2 step 5 / §6.4 step 7 window refund): the full bond
-// returns to the owner and the stored charged_spend returns to the owner's
-// mandate window (a no-op for unbound root keys). The D-041 matrix gives all
-// three terminal states identical refunds; only INVALID and ROLLED differ.
+// returns to the owner. Expiry and cancellation release the reservation.
+// Conclusion moves its non-bond part into the current window (D-105).
 //
 // CONCLUDED reaches this path via ConcludeIntent, called by x/session inside
 // its §6.4 Conclude cache-context (task 0.8), so the refund is part of that
@@ -574,7 +571,11 @@ func (k Keeper) settleRefund(ctx sdk.Context, rec types.IntentRecord, eventType 
 			return err
 		}
 	}
-	if err := k.mandateKeeper.DecommitIntent(ctx, rec.Intent.ChamberId, owner, rec.ChargedSpend); err != nil {
+	if rec.State == types.INTENT_STATE_CONCLUDED {
+		if err := k.mandateKeeper.SettleIntent(ctx, rec.Intent.ChamberId, owner, rec.ChargedSpend, rec.Intent.Bond); err != nil {
+			return err
+		}
+	} else if err := k.mandateKeeper.DecommitIntent(ctx, rec.Intent.ChamberId, owner, rec.ChargedSpend); err != nil {
 		return err
 	}
 	ctx.EventManager().EmitEvent(sdk.NewEvent(
@@ -652,18 +653,8 @@ func decodePayload(plaintext []byte) (payload types.IntentPayload, ok bool) {
 	return payload, true
 }
 
-// giveExceedsCommitment reports whether a revealed intent's ACTUAL coin give
-// legs exceed its declared spend_commitment in any denom — the D-065 Reveal
-// cross-check. The comparison iterates the ACTUAL give coins and checks each
-// against commitment.AmountOf(denom): a give in a denom the commitment does
-// not mention compares against 0 and therefore fires (an undeclared-denom
-// give is itself an under-declaration). Both sides are valued in the same
-// FaceValuePriceSource units, so the comparison is apples-to-apples;
-// non-coin (data/svc) give legs value 0 and never appear in `give`, so a
-// coin-give-free intent is correctly unbounded by a coin commitment (the
-// inherited F-3 boundary — CONCLAVE-TODO(phase-3): the D-044 price-source
-// swap values data/svc legs and would bound them; owned by task 3.4 with the
-// swap itself. RE-TAGGED from phase-0 at Rev 3, D-090).
+// giveExceedsCommitment checks delegated offers in every asset unit.
+// Unbound owners keep the original coin-only declaration format.
 func (k Keeper) giveExceedsCommitment(ctx sdk.Context, rec types.IntentRecord, payload types.IntentPayload) (bool, error) {
 	var env types.IntentEnvelope
 	if err := env.Unmarshal(rec.Intent.Envelope); err != nil {
@@ -672,31 +663,44 @@ func (k Keeper) giveExceedsCommitment(ctx sdk.Context, rec types.IntentRecord, p
 		return false, errorsmod.Wrapf(types.ErrInvalidEnvelope,
 			"stored envelope of intent %s undecodable: %s", rec.Intent.Id, err)
 	}
-	give := k.giveLegValue(ctx, payload)
-	for _, c := range give {
-		if c.Amount.GT(env.SpendCommitment.AmountOf(c.Denom)) {
-			return true, nil
-		}
+	owner, err := sdk.AccAddressFromBech32(rec.Owner)
+	if err != nil {
+		return false, err
 	}
-	return false, nil
+	bound, err := k.mandateKeeper.HasMandate(ctx, rec.Intent.ChamberId, owner)
+	if err != nil {
+		return false, err
+	}
+	give, valid := k.giveLegValue(ctx, payload, bound)
+	return !valid || !give.IsAllLTE(env.SpendCommitment), nil
 }
 
-// giveLegValue values a decoded payload's give legs per SPEC §6.2 step 4 (the
-// per-denom max of give legs via the PriceSource), behind recover so a crafted
-// payload can never panic the chain (§11.6). It is the actual-give valuation
-// the D-065 Reveal cross-check compares against the declared spend_commitment.
-func (k Keeper) giveLegValue(ctx sdk.Context, payload types.IntentPayload) (spend sdk.Coins) {
+// Bound keys must reserve each unit offered, including repeated grants.
+// Fail closed on malformed quantities and overflow. The root-key path
+// preserves the D-065 per-denom maximum for existing clients.
+func (k Keeper) giveLegValue(ctx sdk.Context, payload types.IntentPayload, bound bool) (spend sdk.Coins, valid bool) {
 	defer func() {
-		if r := recover(); r != nil {
-			spend = sdk.NewCoins()
+		if recover() != nil {
+			spend, valid = nil, false
 		}
 	}()
-
-	maxSpend := sdk.NewCoins()
+	spend = sdk.NewCoins()
 	for i := range payload.Give {
-		maxSpend = maxSpend.Max(k.priceSource.GiveLegValue(ctx, &payload.Give[i]))
+		leg := &payload.Give[i]
+		if !bound && leg.GetCoin() == nil {
+			continue
+		}
+		value := k.priceSource.GiveLegValue(ctx, leg)
+		if bound {
+			if value.IsZero() {
+				return nil, false
+			}
+			spend = spend.Add(value...)
+		} else {
+			spend = spend.Max(value)
+		}
 	}
-	return maxSpend
+	return spend, true
 }
 
 // maxFaceValue caps the D-041 face-value scalar at 10^50 base units — far
@@ -711,13 +715,8 @@ var maxFaceValue = math.NewIntWithDecimal(1, 50)
 // deterministic cross-denom-free scalar available here, and it scales the §6.3
 // bond with intent size.
 //
-// CONCLAVE-TODO(phase-3): normalize give legs to the settlement denom via a
-// clearing-price source, replacing this approximation — owned by task 3.4,
-// the same D-044 swap as `PriceSource` (AUDIT F-3). RE-TAGGED from phase-0 at
-// Rev 3 (D-090): the marker said "0.8's clearing-price source", and 0.8 shipped
-// without changing this. Cross-denom prices DO exist now — task 2.5's session
-// TWAP (D-082) — but 3.4 owns the decision to consume them here, under the
-// containment review D-082 recorded.
+// D-105 keeps the existing bond formula. Asset quantities in a mandate
+// are independent caps and their sum is not a common-currency price.
 func faceValueScalar(giveSpend sdk.Coins) math.Int {
 	total := math.ZeroInt()
 	for _, coin := range giveSpend {

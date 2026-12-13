@@ -583,7 +583,7 @@ func TestFeeAbstraction(t *testing.T) {
 	controller := randAddr()
 	sigilID := f.registerSigil(t, controller)
 	grantee := randAddr()
-	sponsor := randAddr()
+	sponsor := controller
 
 	terms := validTerms(sigilID, grantee)
 	terms.FeeSponsor = sponsor.String()
@@ -675,4 +675,27 @@ func TestGenesisRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, found)
 	require.Equal(t, id, m.Id)
+}
+
+func TestMandateRequiresSponsorConsentAndSpendRules(t *testing.T) {
+	f := setupKeeper(t)
+	controller, grantee := randAddr(), randAddr()
+	terms := validTerms(f.registerSigil(t, controller), grantee)
+	terms.FeeSponsor = randAddr().String()
+	_, err := f.k.IssueMandate(f.ctx, controller, terms)
+	require.ErrorIs(t, err, types.ErrUnauthorized)
+	terms.FeeSponsor = controller.String()
+	id, err := f.k.IssueMandate(f.ctx, controller, terms)
+	require.NoError(t, err)
+	terms.FeeSponsor = randAddr().String()
+	require.ErrorIs(t, f.k.AmendMandate(f.ctx, controller, id, terms), types.ErrUnauthorized)
+	old, err := f.k.MandateByID(f.ctx, id)
+	require.NoError(t, err)
+	old.FeeSponsor = terms.FeeSponsor
+	require.ErrorIs(t, f.k.ExecuteFeeAbstraction(f.ctx, old, sdk.NewCoins(sdk.NewInt64Coin("uusdc", 1))), types.ErrUnauthorized)
+	terms.FeeSponsor = ""
+	terms.AllowedMsgTypes = []string{"/cosmwasm.wasm.v1.MsgExecuteContract"}
+	_, err = f.k.IssueMandate(f.ctx, controller, terms)
+	require.ErrorIs(t, err, types.ErrMsgNotPermitted)
+	require.ErrorIs(t, f.k.AmendMandate(f.ctx, controller, id, terms), types.ErrMsgNotPermitted)
 }

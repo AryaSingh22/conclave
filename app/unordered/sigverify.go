@@ -31,9 +31,10 @@ package unordered
 //     comes from wasmd (v0.61.14+ → go 1.24), not from ibc-go (v10.7.0 floors
 //     at go 1.23.8, inside the ceiling).
 //
-// So the fork's retirement is 3.3's to decide alongside the block-sdk
-// disposition (fork-and-maintain vs app-side lanes), because both answers move
-// together. We migrate deliberately, not opportunistically.
+// D-104 retains the verifier on v0.53.9. Native ADR-070 requires sequence
+// zero and keys replay protection by signer and timestamp. SPEC §6.7 allows
+// distinct signed requests with the same deadline and arbitrary sequences.
+// TimeoutFromTx rejects the native flag in both the ante and lane paths.
 
 import (
 	"fmt"

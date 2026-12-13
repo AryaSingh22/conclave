@@ -189,6 +189,24 @@ func simAppStateFn(a *app.ConclaveApp) simtypes.AppStateFn {
 	inner := sims.AppStateFn(a.AppCodec(), a.SimulationManager(), a.DefaultGenesis())
 	cdc := a.AppCodec()
 	return func(r *rand.Rand, accs []simtypes.Account, config simtypes.Config) (json.RawMessage, []simtypes.Account, string, time.Time) {
+		// F-19 REPAIR (task 3.3b cause 1) - THE HARNESS OWNS THE GENESIS TIME.
+		//
+		// cosmos-sdk v0.50.15 derived the sim genesis timestamp from the SEEDED
+		// rng: `if simcli.FlagGenesisTimeValue == 0 { RandTimestamp(r) }`
+		// (testutil/sims/state_helpers.go:71, the flag defaulting to 0). v0.53.8
+		// DELETED that branch - `genesisTimestamp = time.Unix(config.GenesisTime,
+		// 0)` (:76) - and changed the flag default to `time.Now().Unix()`
+		// (x/simulation/client/cli/flags.go:62). The gate's genesis therefore
+		// became WALL-CLOCK dependent: same tree, two processes, two different
+		// app hashes. That is AUDIT F-1's defect class (D-063, a gate that is not
+		// a function of its seed) reintroduced by a DEPENDENCY rather than by us,
+		// which is more dangerous because nothing in our own diff caused it.
+		//
+		// This restores the old timestamp draw and its position in the RNG
+		// stream. TestSimGenesisTimeIsSeedDerived pins the timestamp. The
+		// complete SDK v0.53.8 vector differs from D-098 (D-103). Recheck
+		// both the draw and the vector at the next SDK move (task 3.17).
+		config.GenesisTime = simtypes.RandTimestamp(r).Unix()
 		appState, simAccs, chainID, ts := inner(r, accs, config)
 
 		// F-1 evidence: numKeys (account count) must comfortably exceed the

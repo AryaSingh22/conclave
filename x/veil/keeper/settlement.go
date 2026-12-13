@@ -39,20 +39,21 @@ func (k Keeper) GetOpenIntent(ctx sdk.Context, chamberID uint32, intentID string
 	return rec, payload, nil
 }
 
-// ConcludeIntent transitions an OPEN intent to CONCLUDED and applies the D-041
-// CONCLUDED refunds — full bond back to the owner and the stored charged_spend
-// back to the owner's mandate window — reusing the EXPIRED/CANCELLED refund
-// path. x/session calls this inside its §6.4 Conclude cache-context (task 0.8),
-// so the state change and both refunds are part of that all-or-nothing write.
+// ConcludeIntent refunds the bond and consumes the authorized spend inside
+// the same cache as the settlement. Recheck offers adopted after reveal.
 //
 // implements the x/session VeilKeeper hand-off (SPEC §6.4; §5.2 OPEN→CONCLUDED).
 func (k Keeper) ConcludeIntent(ctx sdk.Context, intentID string) error {
-	rec, err := k.GetIntentRecord(ctx, phase0Chamber, intentID)
+	rec, payload, err := k.GetOpenIntent(ctx, phase0Chamber, intentID)
 	if err != nil {
 		return err
 	}
-	if rec.State != types.INTENT_STATE_OPEN {
-		return errorsmod.Wrapf(types.ErrIntentNotOpen, "intent %s is %s", intentID, rec.State)
+	exceeds, err := k.giveExceedsCommitment(ctx, rec, payload)
+	if err != nil {
+		return err
+	}
+	if exceeds {
+		return errorsmod.Wrap(types.ErrInvalidEnvelope, "open intent exceeds its reservation")
 	}
 	if err := k.transitionIntent(ctx, &rec, types.INTENT_STATE_CONCLUDED); err != nil {
 		return err

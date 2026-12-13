@@ -12,6 +12,7 @@ import (
 	"github.com/cosmos/cosmos-sdk/x/authz"
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
 	govv1 "github.com/cosmos/cosmos-sdk/x/gov/types/v1"
+	transfertypes "github.com/cosmos/ibc-go/v10/modules/apps/transfer/types"
 
 	"github.com/AryaSingh22/conclave/x/mandate/keeper"
 	"github.com/AryaSingh22/conclave/x/mandate/types"
@@ -94,7 +95,18 @@ func (d MandateDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, simulate bool, 
 		// summed across the tx (and through nested wrappers).
 		commit := sdk.NewCoins()
 		settled := sdk.NewCoins()
+		// The declared fee consumes the payer's allowance even when sponsored.
+		// The fee decorators perform the actual transfer exactly once.
+		if ft, ok := tx.(sdk.FeeTx); ok && signer.Equals(sdk.AccAddress(ft.FeePayer())) {
+			settled = settled.Add(ft.GetFee()...)
+		}
 		for _, msg := range tx.GetMsgs() {
+			// A reservation must have one owner and a single corresponding
+			// record. A failed sibling would roll back the record but not ante.
+			if sub, ok := msg.(*veiltypes.MsgSubmitIntent); ok &&
+				(len(tx.GetMsgs()) != 1 || sub.Sender != signer.String()) {
+				return ctx, d.deny(ctx, m, errorsmod.Wrap(types.ErrMsgNotPermitted, "delegated submit must be standalone and signed by its owner"))
+			}
 			msgCommit, msgSettled, err := d.checkMsg(ctx, allowed, msg, 0, params.MaxMsgNestingDepth)
 			if err != nil {
 				return ctx, d.deny(ctx, m, err)
@@ -132,7 +144,13 @@ func (d MandateDecorator) checkMsg(ctx sdk.Context, allowed map[string]bool, msg
 		return nil, nil, errorsmod.Wrapf(types.ErrMsgNotPermitted, "%s", url)
 	}
 
-	commit, settled = d.spendIntent(ctx, msg)
+	if _, submit := msg.(*veiltypes.MsgSubmitIntent); submit && depth != 0 {
+		return nil, nil, errorsmod.Wrap(types.ErrMsgNotPermitted, "nested intent reservation")
+	}
+	commit, settled, err = d.spendIntent(ctx, msg)
+	if err != nil {
+		return nil, nil, err
+	}
 
 	// nested msgs matter: a wrapper's inner msgs are checked against the
 	// same allowlist and their spend intents charged to the same mandate —
@@ -171,24 +189,34 @@ func nestedAnys(msg sdk.Msg) []*codectypes.Any {
 
 // spendIntent implements SPEC §6.2 step 4 valuation for one msg, classified by
 // D-059 into (commit, settled): a MsgSubmitIntent is a REFUNDABLE commitment
-// (the per-denom max of give legs + bond, released when the intent terminates);
-// bank sends are NON-REFUNDABLE settled spend (the send amount). Unknown msg
-// types carry zero spend intent in both buckets: they are gated by the step 3
-// allowlist instead.
-func (d MandateDecorator) spendIntent(ctx sdk.Context, msg sdk.Msg) (commit, settled sdk.Coins) {
+// (declared units plus bond, converted to period spend on conclusion);
+// immediately debited messages are settled spend. Unknown messages are
+// denied at execution as well as issuance, including in legacy mandates.
+func (d MandateDecorator) spendIntent(ctx sdk.Context, msg sdk.Msg) (commit, settled sdk.Coins, err error) {
 	switch m := msg.(type) {
 	case *banktypes.MsgSend:
-		return sdk.NewCoins(), sdk.NewCoins(m.Amount...)
+		return nil, m.Amount, nil
 	case *banktypes.MsgMultiSend:
 		total := sdk.NewCoins()
 		for _, input := range m.Inputs {
 			total = total.Add(input.Coins...)
 		}
-		return sdk.NewCoins(), total
+		return nil, total, nil
+	case *transfertypes.MsgTransfer:
+		if !m.Token.IsValid() || !m.Token.IsPositive() {
+			return nil, nil, errorsmod.Wrap(types.ErrMsgNotPermitted, "invalid transfer amount")
+		}
+		return nil, sdk.NewCoins(m.Token), nil
+	case *govv1.MsgSubmitProposal:
+		return nil, m.InitialDeposit, nil
+	case *authz.MsgExec, *veiltypes.MsgCancelIntent:
+		// MsgExec children are charged recursively. Cancellation refunds
+		// the original owner and cannot transfer funds to another party.
+		return nil, nil, nil
 	case *veiltypes.MsgSubmitIntent:
-		return d.intentSpend(ctx, m), sdk.NewCoins()
+		return d.intentSpend(ctx, m), nil, nil
 	default:
-		return sdk.NewCoins(), sdk.NewCoins()
+		return nil, nil, errorsmod.Wrapf(types.ErrMsgNotPermitted, "no spend rule for %s", sdk.MsgTypeURL(msg))
 	}
 }
 

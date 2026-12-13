@@ -46,7 +46,10 @@ consensus_files() {
     | sort
 }
 
-NFILES=$(consensus_files | wc -l)
+# Check all syntax positions first. Keep G1/G2 as independent backstops.
+mapfile -t sources < <(consensus_files)
+NFILES=${#sources[@]}
+go run ./internal/cmd/determinism "${sources[@]}" || fail "consensus syntax check failed"
 echo "== determinism guards over $NFILES consensus files =="
 
 # ---------------------------------------------------------------- G1: floats
@@ -104,10 +107,11 @@ while read -r mod want; do
     fail "$mod is $got, manifest says $want — re-decide it in an ADR, do not edit this line casually"
   fi
 done <<'MANIFEST'
-github.com/cosmos/cosmos-sdk v0.50.15
-github.com/cometbft/cometbft v0.38.25
-github.com/cosmos/ibc-go/v8 v8.8.0
-github.com/CosmWasm/wasmd v0.54.9
+github.com/cosmos/cosmos-sdk v0.53.9
+github.com/cometbft/cometbft v0.38.27
+github.com/cosmos/ibc-go/v10 v10.7.0
+github.com/CosmWasm/wasmd v0.60.11
+github.com/CosmWasm/wasmvm/v2 v2.3.7
 github.com/skip-mev/block-sdk/v2 v2.1.5
 github.com/cosmos/iavl v1.2.8
 github.com/drand/kyber v1.3.1

@@ -26,7 +26,7 @@ import (
 
 	cmtprotocrypto "github.com/cometbft/cometbft/proto/tendermint/crypto"
 	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
-	commitmenttypes "github.com/cosmos/ibc-go/v8/modules/core/23-commitment/types"
+	commitmenttypes "github.com/cosmos/ibc-go/v10/modules/core/23-commitment/types"
 
 	"github.com/AryaSingh22/conclave/crypto/reveal"
 	escrowkeeper "github.com/AryaSingh22/conclave/x/escrow/keeper"
@@ -303,7 +303,7 @@ func verifyReceiptProof(root []byte, proofBz []byte, key []byte, value []byte) e
 	return merkleProof.VerifyMembership(
 		commitmenttypes.GetSDKSpecs(),
 		commitmenttypes.NewMerkleRoot(root),
-		commitmenttypes.NewMerklePath(sessiontypes.StoreKey, string(key)),
+		commitmenttypes.NewMerklePath([]byte(sessiontypes.StoreKey), key),
 		value,
 	)
 }

@@ -24,7 +24,7 @@ import (
 	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
 
-	commitmenttypes "github.com/cosmos/ibc-go/v8/modules/core/23-commitment/types"
+	commitmenttypes "github.com/cosmos/ibc-go/v10/modules/core/23-commitment/types"
 
 	"github.com/AryaSingh22/conclave/app"
 	"github.com/AryaSingh22/conclave/fillback"
@@ -420,7 +420,7 @@ func erc7683BridgeVerify(
 	if err := merkleProof.VerifyMembership(
 		commitmenttypes.GetSDKSpecs(),
 		commitmenttypes.NewMerkleRoot(root),
-		commitmenttypes.NewMerklePath(sessiontypes.StoreKey, string(key)),
+		commitmenttypes.NewMerklePath([]byte(sessiontypes.StoreKey), key),
 		value,
 	); err != nil {
 		return fmt.Errorf("ics23: %w", err)

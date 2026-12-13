@@ -118,10 +118,19 @@ func (c *conformanceChain) blockAt(at time.Time, txs ...[]byte) []*abci.ExecTxRe
 // timeout != nil attaches the UnorderedTxExtension.
 func (c *conformanceChain) signTx(priv cryptotypes.PrivKey, seq uint64, timeout *time.Time, msgs ...sdk.Msg) []byte {
 	c.t.Helper()
+	return c.signTxMode(priv, seq, timeout, false, msgs...)
+}
+
+func (c *conformanceChain) signTxMode(priv cryptotypes.PrivKey, seq uint64, timeout *time.Time, native bool, msgs ...sdk.Msg) []byte {
+	c.t.Helper()
 	txConfig := c.app.TxConfig()
 	b := txConfig.NewTxBuilder()
 	require.NoError(c.t, b.SetMsgs(msgs...))
 	b.SetGasLimit(400_000)
+	if native {
+		b.SetUnordered(true)
+		b.SetTimeoutTimestamp(c.now.Add(time.Minute))
+	}
 
 	if timeout != nil {
 		ext, err := codectypes.NewAnyWithValue(&unorderedtypes.UnorderedTxExtension{TimeoutTimestamp: *timeout})
@@ -187,6 +196,26 @@ func confSend(from cryptotypes.PrivKey, to sdk.AccAddress, uusdc int64) *banktyp
 		ToAddress:   to.String(),
 		Amount:      sdk.NewCoins(sdk.NewCoin(app.MockUSDCDenom, math.NewInt(uusdc))),
 	}
+}
+
+// The SDK flag alone and the mixed form must both fail before the
+// sender's sequence or balance changes. A regular transfer still works.
+func TestUnorderedRejectsNativeAndMixedModes(t *testing.T) {
+	sender := secp256k1.GenPrivKey()
+	recipient := sdk.AccAddress(secp256k1.GenPrivKey().PubKey().Address())
+	accs, balances := confAccounts(t, sender)
+	c := newConformanceChain(t, accs, balances)
+	msg := confSend(sender, recipient, 5)
+	timeout := c.now.Add(time.Minute)
+	for _, ext := range []*time.Time{nil, &timeout} {
+		tx := c.signTxMode(sender, 0, ext, true, msg)
+		res := c.block(tx)[0]
+		require.Equal(t, unorderedtypes.ErrInvalidExt.ABCICode(), res.Code, res.Log)
+		require.Contains(t, res.Log, "native SDK unordered")
+	}
+	res := c.block(c.signTx(sender, 0, nil, msg))[0]
+	require.Zero(t, res.Code, res.Log)
+	require.Equal(t, math.NewInt(5), c.app.BankKeeper.GetBalance(c.app.NewContext(true), recipient, app.MockUSDCDenom).Amount)
 }
 
 // TestUnorderedWrongSequenceSucceeds50InOneBlock is the §10 row 0.5

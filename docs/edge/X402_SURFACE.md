@@ -1,23 +1,20 @@
 # X402_SURFACE.md — the node-side contract for `conclave-x402-gateway`
 
-**What this is.** The binding surface contract between the Conclave node and
-the `conclave-x402-gateway` edge service (SPEC §9; PHASE2_DESIGN §2.3; D-083).
-The gateway is a **separate repo**: an off-chain x402 facilitator that speaks
-Coinbase's x402 HTTP handshake outward (402 → `X-PAYMENT` → verify →
-`X-PAYMENT-RESPONSE`) and, inward, submits intents/transfers on Conclave on
-behalf of paying agents, fronting gas and settling in `uusdc`. Its code and
-tests live in its own repository and are **not** part of this repo's build.
-This document is what that repository builds against: every endpoint, shape,
-and authority rule the gateway may rely on, and nothing else.
+**Local reference implementation (D-106).** The
+[agent package](../../edge/agent/README.md) runs separately from the node.
+It implements the direct transfer path with a dedicated delegated key,
+a single paid JSON resource and mock `uusdc` for both the price and fee.
+Its [x402 v2](https://github.com/x402-foundation/x402/blob/main/specs/x402-specification-v2.md)
+wire profile uses PAYMENT-REQUIRED, PAYMENT-SIGNATURE and PAYMENT-RESPONSE
+with the custom `conclave-exact` adapter. This exercise covers the local
+client and gateway. A separately deployed facilitator, general interoperability,
+the Sealed Intent path and verified delivery remain outside this exercise.
 
-**x402 protocol version posture (R4 advisory, PHASE3_PLAN §5.2).** The x402
-Foundation targets **spec v1.0 in Q3 2026**; backward-compatibility
-guarantees apply only after v1.0. The gateway targets the **v1.0 RC**, and
-the outward x402 HTTP surface (header names, payload schemas, verification
-flow) carries **pre-1.0 breakage risk** owned entirely by the gateway repo.
-The node-side surface in this document does **not** depend on any x402
-protocol detail — it is plain Conclave gRPC — so x402 spec drift never
-invalidates this contract, only the gateway's outward facade.
+**Node contract.** The sections below describe the node interfaces for
+the separately maintained gateway envisioned by SPEC §9, PHASE2_DESIGN
+§2.3 and D-083. References to X-PAYMENT and X-PAYMENT-RESPONSE describe
+the original v1 design. The chain handles signed Cosmos transactions
+independently of the gateway's outward HTTP version.
 
 **Contract stability.** Everything named here lives in `conclave.*.v1` proto
 packages at pinned commit lineage `dccd607`→`aa21274`. Fields are never
@@ -54,7 +51,7 @@ Every gateway-submitted transaction passes, in order:
    in CheckTx AND DeliverTx). For a mandate-bound signer: TypeURL allowlist
    (deny-by-default, nested msgs unwrapped recursively — wrapping cannot
    widen a mandate), per-tx spend ceiling bound to
-   `spend_commitment + bond` (D-065 — the ante never reads give legs),
+   `spend_commitment + bond + fee` for the delegated payer (D-105),
    rolling-window ceiling with **optimistic charge** (the stolen-key
    parallel-tx bound), expiry height, and revocation. The
    privilege-escalation guard forbids allowlisting
@@ -141,14 +138,20 @@ settle (the match rolls, then expires; bonds refund). The gateway's
 custody exposure is therefore bounded to its gas + bond float even though
 it authors the intent.
 
-### 1.3 What the node does NOT bound (gateway-repo obligations)
+### 1.3 Gateway budget and off-chain obligations
 
-- **Gas/fee spend is not window-ceilinged.** The mandate ceilings bound
-  *msg spend intent* (`spend_commitment + bond`), not fees. The fee-payer's
-  loss bound is its balance. Consequence: a `fee_sponsor` (see §4) is
-  exposed to fee drain by a compromised grantee up to the sponsor balance —
-  the sponsor model is for principals who accept that; the default gateway
-  posture is paying fees from its own hot wallet float.
+- A delegated payer must budget the transaction fee in its original denom
+  under both ceilings. The fee remains spent after cancellation. Only the
+  signing sigil controller can sponsor abstracted fees. Third-party sponsor
+  addresses are rejected, including when a legacy mandate tries to pay.
+- A delegated intent must be the only message and signed by its sender.
+  Reserve the quoted maximum plus the bond, then add fees to the budget.
+  On settlement the full quoted maximum consumes window capacity, including
+  partial fills. Expiry or cancellation releases only the reservation.
+- When **offering** services, declare the quantity in `svc/<schema>`.
+  Count each offered data grant as one `data/grant`. Include these units
+  in both mandate ceilings. Receiving data or services requires no such
+  allowance. The envelope, including these quantities, is public.
 - **Payment-before-submission ordering.** The node cannot know whether the
   gateway collected the x402 `X-PAYMENT` before fronting bond+gas. Collect
   first, submit second; reconciliation of collected uusdc vs fronted
@@ -284,8 +287,8 @@ payer pay gas **directly in a listed fee denom** (the mandate's
 pool (no mint/burn). The contract:
 
 - Abstraction applies iff the fee is a **single coin** of a listed non-native
-  denom and the payer's mandate is live. The converted amount is deducted
-  from **`fee_sponsor` if set, else the grantee** (§1.3 caveat), and the
+  denom and the payer's mandate is live. The listed fee is deducted
+  from **the controller if sponsoring, otherwise the grantee** (§1.3), and the
   pool pays the fee collector in uclv.
 - **Conversion rate**: the session TWAP (`conclave.session.v1.Query/Twap`,
   D-082) when the pair is warm; otherwise the deterministic fixed

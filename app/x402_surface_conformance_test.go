@@ -291,6 +291,16 @@ func TestX402SurfaceConformance(t *testing.T) {
 	require.Equal(t, uint32(0), res.Code, "gateway cancel: %s", res.Log)
 	require.True(t, f.outstanding(f.gateway).IsZero(), "cancel releases the commitment (D-059)")
 
+	// A cancellation restores the reservation, but never the paid fee.
+	// The remaining budget is 499,995,000 rather than 500,000,000.
+	afterCancel, found, err := f.app.MandateKeeper.ActiveMandateByGrantee(f.app.NewContext(true), 0, f.gateway)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, fee, afterCancel.WindowSpent)
+	res = f.deliver(f.gatewayPriv, sdk.Coins{}, f.submitMsg(f.gateway, sigilP, 500_000_000))
+	require.Equal(t, mandatetypes.ErrMandateExceeded.ABCICode(), res.Code, res.Log)
+	require.True(t, f.outstanding(f.gateway).IsZero())
+
 	// ---- ALLOWLIST: a mandate without MsgSubmitIntent denies it in ante ----
 	terms := f.gatewayTerms(sigilP)
 	terms.AllowedMsgTypes = []string{sdk.MsgTypeURL(&banktypes.MsgSend{})}

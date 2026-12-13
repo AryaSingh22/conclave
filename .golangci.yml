@@ -113,6 +113,37 @@ linters:
           - depguard
           - forbidigo
         path: ^simutil/
+      # ── SDK v0.53 DEPRECATIONS, task 3.3b cause 1 ──────────────────────────
+      # The SDK-family move to v0.53.8 deprecated x/crisis, the whole invariant
+      # -registration API, and x/params. 19 SA1019 findings appeared with ZERO
+      # source changes on our side — the code did not move, the SDK's opinion of
+      # it did.
+      #
+      # WHY THESE ARE NOT FIXED HERE, per symbol:
+      #   sdk.Invariant / sdk.InvariantRegistry / sdk.FormatInvariant,
+      #   module.HasInvariants, crisiskeeper.Keeper, crisis.AddModuleInitFlags,
+      #   ModuleManager.RegisterInvariants
+      #     — SPEC §6.1 REQUIRES invariant registration, and x/crisis is how a
+      #       cosmos-sdk chain registers them. This is the same load-bearing
+      #       reason D-099 accepted the two x/crisis advisories on. Removing
+      #       them is a SPEC-touching design change, not a lint fix, and doing
+      #       it inside a platform-migration cause would fuse two causes.
+      #   paramskeeper.Keeper
+      #     — ibc-go v10 and wasmd still take legacy subspaces in their
+      #       migration handlers. See the keeper constructors in app.go.
+      #   simcli.FlagEnabledValue / cfg.OnOperation
+      #     — test-only, in the determinism harness (app/sim_test.go). Changing
+      #       the harness is exactly what Rule 7 says not to do in the same task
+      #       as a platform move.
+      #
+      # THE EXCLUSION IS BY SYMBOL, NOT BY FILE OR BY CHECK. SA1019 stays live
+      # everywhere, including in these same files: a NEW use of a DIFFERENT
+      # deprecated API still fails the gate. A blanket `-SA1019` or a per-path
+      # exclusion would have been one line shorter and would have blinded the
+      # check to everything the SDK deprecates next. Owned by task 3.19.
+      - linters:
+          - staticcheck
+        text: 'SA1019: (sdk\.(Invariant|InvariantRegistry|FormatInvariant)|module\.HasInvariants|crisiskeeper\.Keeper|crisis\.AddModuleInitFlags|app\.ModuleManager\.RegisterInvariants|paramskeeper\.Keeper|simcli\.FlagEnabledValue|cfg\.OnOperation) is deprecated'
     paths:
       - .*\.pb\.go$
       - .*\.pb\.gw\.go$

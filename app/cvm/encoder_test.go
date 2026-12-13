@@ -130,7 +130,7 @@ func TestEncode_AnyPassthroughRejected(t *testing.T) {
 	if enc.Any == nil {
 		t.Fatal("Any encoder must be explicitly set (to a rejection), not left to the wasmd default")
 	}
-	_, err := enc.Any(contractAddr, nil)
+	_, err := enc.Any(sdk.Context{}, contractAddr, nil)
 	if err == nil {
 		t.Fatal("Any passthrough must be rejected")
 	}

@@ -254,6 +254,9 @@ func (k Keeper) IssueMandate(ctx sdk.Context, controller sdk.AccAddress, terms t
 			"signer %s is not the controller of sigil %s", controller, terms.SigilId)
 	}
 
+	if err := validateSponsor(controller, terms.FeeSponsor); err != nil {
+		return "", err
+	}
 	grantee := sdk.MustAccAddressFromBech32(terms.GranteeAddr)
 
 	// a grantee that controls a sigil can never be mandate-bound: its txs
@@ -423,6 +426,9 @@ func (k Keeper) AmendMandate(ctx sdk.Context, controller sdk.AccAddress, mandate
 		return errorsmod.Wrap(types.ErrInvalidTerms, "amendment cannot change the chamber")
 	}
 
+	if err := validateSponsor(controller, terms.FeeSponsor); err != nil {
+		return err
+	}
 	amended := mandateFromTerms(m.Id, terms, uint64(ctx.BlockHeight()))
 	// D-059: an amendment replaces every term wholesale and resets the
 	// per-period window_spent (settled budget — fine), but the grantee's
@@ -494,4 +500,13 @@ func decodeSigilID(id string) ([]byte, error) {
 		return nil, errorsmod.Wrapf(types.ErrInvalidTerms, "sigil_id: %s", err)
 	}
 	return bz, nil
+}
+
+// Only the controller authorizing the terms can offer to sponsor fees.
+// An empty sponsor leaves the debit with the agent.
+func validateSponsor(controller sdk.AccAddress, sponsor string) error {
+	if sponsor != "" && sponsor != controller.String() {
+		return errorsmod.Wrap(types.ErrUnauthorized, "fee sponsor must be the sigil controller")
+	}
+	return nil
 }

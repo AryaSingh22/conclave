@@ -172,7 +172,7 @@ sed -i 's/^timeout_commit = .*/timeout_commit = "1s"/' "$CONFIG_TOML"
 sed -i "/^\[api\]/,/^\[/ s|^address = .*|address = \"tcp://localhost:${API_PORT}\"|" "$APP_TOML"
 sed -i "/^\[grpc\]/,/^\[/ s|^address = .*|address = \"localhost:${GRPC_PORT}\"|" "$APP_TOML"
 sed -i "s|^laddr = \"tcp://127.0.0.1:26657\"|laddr = \"tcp://127.0.0.1:${RPC_PORT}\"|" "$CONFIG_TOML"
-sed -i "s|^laddr = \"tcp://0.0.0.0:26656\"|laddr = \"tcp://0.0.0.0:${P2P_PORT}\"|" "$CONFIG_TOML"
+sed -i "s|^laddr = \"tcp://0.0.0.0:26656\"|laddr = \"tcp://${P2P_HOST:-0.0.0.0}:${P2P_PORT}\"|" "$CONFIG_TOML"
 sed -i "s|^pprof_laddr = .*|pprof_laddr = \"localhost:${PPROF_PORT}\"|" "$CONFIG_TOML"
 if [ -n "$PRUNING" ]; then
   sed -i "s|^pruning = .*|pruning = \"${PRUNING}\"|" "$APP_TOML"

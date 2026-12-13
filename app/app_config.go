@@ -60,9 +60,8 @@ import (
 	_ "github.com/cosmos/cosmos-sdk/x/staking" // import for side-effects
 	stakingtypes "github.com/cosmos/cosmos-sdk/x/staking/types"
 
-	capabilitytypes "github.com/cosmos/ibc-go/modules/capability/types"
-	ibctransfertypes "github.com/cosmos/ibc-go/v8/modules/apps/transfer/types"
-	ibcexported "github.com/cosmos/ibc-go/v8/modules/core/exported"
+	ibctransfertypes "github.com/cosmos/ibc-go/v10/modules/apps/transfer/types"
+	ibcexported "github.com/cosmos/ibc-go/v10/modules/core/exported"
 
 	wasmtypes "github.com/CosmWasm/wasmd/x/wasm/types"
 
@@ -144,10 +143,10 @@ var (
 	}
 
 	// AppConfig is the depinject application configuration (SPEC §3: depinject +
-	// module wiring per Cosmos SDK v0.50 conventions).
+	// module wiring per Cosmos SDK v0.53 conventions).
 	//
-	// The IBC modules (capability, ibc, transfer, light clients) do not support
-	// depinject in ibc-go v8; they are wired manually in app.go via
+	// The IBC modules (ibc, transfer, light clients) do not support
+	// depinject in ibc-go v10; they are wired manually in app.go via
 	// RegisterStores/RegisterModules. Their module names still appear in the
 	// ordering lists below — runtime.App.Load applies these orderings after
 	// manual registration.
@@ -160,15 +159,24 @@ var (
 					// NOTE: upgrade module is required to be prioritized
 					PreBlockers: []string{
 						upgradetypes.ModuleName,
+						// x/auth gained a PreBlocker in SDK v0.53 (task 3.3b,
+						// cause 1): x/auth/module.go asserts
+						// appmodule.HasPreBlocker, and SetOrderPreBlockers
+						// panics on any implementing module missing from this
+						// list. It sweeps EXPIRED UNORDERED NONCES and is inert
+						// here — the sweep is gated on
+						// AccountKeeper.UnorderedTransactionsEnabled(), which
+						// this app leaves false (authmodulev1.Module below sets
+						// no enable_unordered_transactions), because Conclave
+						// carries its own D-026 unordered encoding. It stops
+						// being inert the moment native ADR-070 is adopted.
+						authtypes.ModuleName,
 					},
 					// During begin block slashing happens after distr.BeginBlocker so that
 					// there is nothing left over in the validator fee pool, so as to keep the
 					// CanWithdrawInvariant invariant.
 					// NOTE: staking module is required if HistoricalEntries param > 0
-					// NOTE: capability module's beginblocker must come before any
-					// modules using capabilities (e.g. IBC)
 					BeginBlockers: []string{
-						capabilitytypes.ModuleName,
 						minttypes.ModuleName,
 						distrtypes.ModuleName,
 						slashingtypes.ModuleName,
@@ -187,7 +195,6 @@ var (
 						stakingtypes.ModuleName,
 						ibcexported.ModuleName,
 						ibctransfertypes.ModuleName,
-						capabilitytypes.ModuleName,
 						feegrant.ModuleName,
 						// SPEC §6.4 EndBlock steps 1–5 (advance/scoring/conclude/
 						// fallback/rollover) run BEFORE x/veil's expiry sweep +
@@ -222,11 +229,7 @@ var (
 					// NOTE: The genutils module must occur after staking so that pools are
 					// properly initialized with tokens from genesis accounts.
 					// NOTE: The genutils module must also occur after auth so that it can access the params from auth.
-					// NOTE: Capability module must occur first so that it can initialize any capabilities
-					// so that other modules that want to create or claim capabilities afterwards in InitChain
-					// can do so safely.
 					InitGenesis: []string{
-						capabilitytypes.ModuleName,
 						authtypes.ModuleName,
 						banktypes.ModuleName,
 						distrtypes.ModuleName,
@@ -248,10 +251,10 @@ var (
 						sigiltypes.ModuleName,
 						mandatetypes.ModuleName,
 						veiltypes.ModuleName,
-						sessiontypes.ModuleName,
-						// SPEC §6.5 conditioned-delivery escrows (D-073). DefaultGenesis
-						// is empty; escrows are created at runtime by CONCLUDE.
+						// Restore escrows first so session genesis can verify each
+						// conditioned receipt against its escrow (SPEC §6.6).
 						escrowtypes.ModuleName,
+						sessiontypes.ModuleName,
 						// PHASE1_DESIGN §2(b) DKG epoch lifecycle (D-068): InitGenesis
 						// sets params + id counters; no ACTIVE epoch ships (the live
 						// Reveal stays StubScheme until Task 1.6).
@@ -263,7 +266,7 @@ var (
 						// CosmWasm LAST (wasmd convention): contract genesis may
 						// reference any other module's state. Task 2.2; the
 						// default genesis ships the PERMISSIONED upload posture
-						// (wasm.go). x/wasm has no begin/end blocker in v0.54,
+						// (wasm.go). x/wasm has no begin/end blocker in v0.60,
 						// so it appears only here.
 						wasmtypes.ModuleName,
 					},

@@ -19,4 +19,12 @@ message GenesisState {
   // (task 2.5); exported so the fee-conversion source survives
   // export/import round-trips.
   repeated TwapRecord twap_records = 5 [(gogoproto.nullable) = false, (amino.dont_omitempty) = true];
+  repeated GenesisReceipt receipts = 6 [(gogoproto.nullable) = false, (amino.dont_omitempty) = true];
+}
+
+// GenesisReceipt carries the exact §6.6 proof value. Importing receipt.v1
+// directly would create a Go package cycle through session.v1.PricePoint.
+message GenesisReceipt {
+  bytes receipt = 1; // encoded conclave.receipt.v1.Receipt
+  string escrow_id = 2; // empty for unconditional settlement
 }

@@ -1,8 +1,8 @@
 // Package app wires the Conclave application (SPEC §2 System Architecture).
 //
-// Wiring style (SPEC §3): Cosmos SDK v0.50 depinject for all SDK modules
+// Wiring style (SPEC §3): Cosmos SDK v0.53 depinject for all SDK modules
 // (app_config.go) plus manual registration for the IBC stack, which has no
-// depinject support in ibc-go v8.
+// depinject support in ibc-go v10.
 package app
 
 import (
@@ -50,18 +50,16 @@ import (
 	slashingkeeper "github.com/cosmos/cosmos-sdk/x/slashing/keeper"
 	stakingkeeper "github.com/cosmos/cosmos-sdk/x/staking/keeper"
 
-	"github.com/cosmos/ibc-go/modules/capability"
-	capabilitykeeper "github.com/cosmos/ibc-go/modules/capability/keeper"
-	capabilitytypes "github.com/cosmos/ibc-go/modules/capability/types"
-	"github.com/cosmos/ibc-go/v8/modules/apps/transfer"
-	ibctransferkeeper "github.com/cosmos/ibc-go/v8/modules/apps/transfer/keeper"
-	ibctransfertypes "github.com/cosmos/ibc-go/v8/modules/apps/transfer/types"
-	ibc "github.com/cosmos/ibc-go/v8/modules/core"
-	porttypes "github.com/cosmos/ibc-go/v8/modules/core/05-port/types"
-	ibcexported "github.com/cosmos/ibc-go/v8/modules/core/exported"
-	ibckeeper "github.com/cosmos/ibc-go/v8/modules/core/keeper"
-	solomachine "github.com/cosmos/ibc-go/v8/modules/light-clients/06-solomachine"
-	ibctm "github.com/cosmos/ibc-go/v8/modules/light-clients/07-tendermint"
+	"github.com/cosmos/ibc-go/v10/modules/apps/transfer"
+	ibctransferkeeper "github.com/cosmos/ibc-go/v10/modules/apps/transfer/keeper"
+	ibctransfertypes "github.com/cosmos/ibc-go/v10/modules/apps/transfer/types"
+	ibc "github.com/cosmos/ibc-go/v10/modules/core"
+	porttypes "github.com/cosmos/ibc-go/v10/modules/core/05-port/types"
+	ibcapi "github.com/cosmos/ibc-go/v10/modules/core/api"
+	ibcexported "github.com/cosmos/ibc-go/v10/modules/core/exported"
+	ibckeeper "github.com/cosmos/ibc-go/v10/modules/core/keeper"
+	solomachine "github.com/cosmos/ibc-go/v10/modules/light-clients/06-solomachine"
+	ibctm "github.com/cosmos/ibc-go/v10/modules/light-clients/07-tendermint"
 
 	"github.com/CosmWasm/wasmd/x/wasm"
 	wasmkeeper "github.com/CosmWasm/wasmd/x/wasm/keeper"
@@ -130,13 +128,12 @@ type ConclaveApp struct {
 	FeeGrantKeeper        feegrantkeeper.Keeper
 	ConsensusParamsKeeper consensuskeeper.Keeper
 
-	// IBC keepers (wired manually; ibc-go v8 has no depinject support)
-	CapabilityKeeper *capabilitykeeper.Keeper
-	IBCKeeper        *ibckeeper.Keeper // must be a pointer so SetRouter works
-	TransferKeeper   ibctransferkeeper.Keeper
+	// IBC keepers (wired manually; ibc-go v10 has no depinject support)
+	IBCKeeper      *ibckeeper.Keeper // must be a pointer so SetRouter works
+	TransferKeeper ibctransferkeeper.Keeper
 
 	// WasmKeeper runs the SPEC §0 CVM contract runtime (CosmWasm, task 2.2,
-	// D-078) on the D-077 v0.50 dependency line. Contracts reach Conclave
+	// D-078) on the D-104 dependency line. Contracts reach Conclave
 	// modules ONLY through the app/cvm bindings wired at construction.
 	WasmKeeper wasmkeeper.Keeper
 
@@ -181,10 +178,6 @@ type ConclaveApp struct {
 	RevealShareCache *RevealShareCache
 	ShareProvider    ShareProvider
 	RevealVoteExt    *RevealVoteExtensions
-
-	ScopedIBCKeeper      capabilitykeeper.ScopedKeeper
-	ScopedTransferKeeper capabilitykeeper.ScopedKeeper
-	ScopedWasmKeeper     capabilitykeeper.ScopedKeeper
 
 	// simulation manager
 	sm *module.SimulationManager
@@ -255,38 +248,34 @@ func NewConclaveApp(
 
 	app.App = appBuilder.Build(db, traceStore, baseAppOptions...)
 
-	// ---- manual IBC wiring (no depinject support in ibc-go v8) ----
+	// ---- manual IBC wiring (no depinject support in ibc-go v10) ----
 
 	ibcKey := storetypes.NewKVStoreKey(ibcexported.StoreKey)
 	transferKey := storetypes.NewKVStoreKey(ibctransfertypes.StoreKey)
-	capabilityKey := storetypes.NewKVStoreKey(capabilitytypes.StoreKey)
-	capabilityMemKey := storetypes.NewMemoryStoreKey(capabilitytypes.MemStoreKey)
-	if err := app.RegisterStores(ibcKey, transferKey, capabilityKey, capabilityMemKey); err != nil {
+	if err := app.RegisterStores(ibcKey, transferKey); err != nil {
 		panic(err)
 	}
 
 	govAuthority := authtypes.NewModuleAddress(govtypes.ModuleName).String()
 
-	// legacy param subspaces are still required by ibc-go v8 for param migrations
-	ibcSubspace := app.ParamsKeeper.Subspace(ibcexported.ModuleName)
-	transferSubspace := app.ParamsKeeper.Subspace(ibctransfertypes.ModuleName)
-
-	app.CapabilityKeeper = capabilitykeeper.NewKeeper(app.appCodec, capabilityKey, capabilityMemKey)
-	app.ScopedIBCKeeper = app.CapabilityKeeper.ScopeToModule(ibcexported.ModuleName)
-	app.ScopedTransferKeeper = app.CapabilityKeeper.ScopeToModule(ibctransfertypes.ModuleName)
-	app.ScopedWasmKeeper = app.CapabilityKeeper.ScopeToModule(wasmtypes.ModuleName)
-	// seal the capability keeper: all scoped keepers must be created above
-	app.CapabilityKeeper.Seal()
-
+	// IBC v10 uses store services and explicit client routes. Keep legacy
+	// parameter subspaces available to the upstream migration handlers.
 	app.IBCKeeper = ibckeeper.NewKeeper(
-		app.appCodec, ibcKey, ibcSubspace, app.StakingKeeper, app.UpgradeKeeper,
-		app.ScopedIBCKeeper, govAuthority,
+		app.appCodec, runtime.NewKVStoreService(ibcKey), app.ParamsKeeper.Subspace(ibcexported.ModuleName),
+		app.UpgradeKeeper, govAuthority,
 	)
 
+	clientKeeper := app.IBCKeeper.ClientKeeper
+	provider := clientKeeper.GetStoreProvider()
+	tmClient := ibctm.NewLightClientModule(app.appCodec, provider)
+	soloClient := solomachine.NewLightClientModule(app.appCodec, provider)
+	clientKeeper.AddRoute(ibctm.ModuleName, &tmClient)
+	clientKeeper.AddRoute(solomachine.ModuleName, &soloClient)
+
 	app.TransferKeeper = ibctransferkeeper.NewKeeper(
-		app.appCodec, transferKey, transferSubspace,
-		app.IBCKeeper.ChannelKeeper, app.IBCKeeper.ChannelKeeper, app.IBCKeeper.PortKeeper,
-		app.AccountKeeper, app.BankKeeper, app.ScopedTransferKeeper, govAuthority,
+		app.appCodec, runtime.NewKVStoreService(transferKey), app.ParamsKeeper.Subspace(ibctransfertypes.ModuleName),
+		app.IBCKeeper.ChannelKeeper, app.IBCKeeper.ChannelKeeper, app.MsgServiceRouter(),
+		app.AccountKeeper, app.BankKeeper, govAuthority,
 	)
 
 	ibcRouter := porttypes.NewRouter()
@@ -296,11 +285,10 @@ func NewConclaveApp(
 	// (which in turn needs the Conclave keepers for its CVM bindings).
 
 	if err := app.RegisterModules(
-		capability.NewAppModule(app.appCodec, *app.CapabilityKeeper, false),
 		ibc.NewAppModule(app.IBCKeeper),
 		transfer.NewAppModule(app.TransferKeeper),
-		ibctm.NewAppModule(),
-		solomachine.NewAppModule(),
+		ibctm.NewAppModule(tmClient),
+		solomachine.NewAppModule(soloClient),
 	); err != nil {
 		panic(err)
 	}
@@ -364,9 +352,7 @@ func NewConclaveApp(
 		// the real x/session keeper now supplies the session-boundary hand-off
 		// (SessionBoundary/IntakeRevealed), replacing the D-038 stub.
 		app.SessionKeeper,
-		// the ante/veil PriceSource swap (D-020) is deferred to a dedicated
-		// post-0.8 task (D-044): price-dependent ante is a new CheckTx/DeliverTx
-		// consistency surface and has zero 0.8 acceptance dependency.
+		// D-105 counts asset units directly, including services and grants.
 		mandatetypes.FaceValuePriceSource{},
 		govAuthority,
 	)
@@ -389,8 +375,7 @@ func NewConclaveApp(
 	// wire the session TWAP behind §6.2 fee conversion (task 2.5): the fee
 	// seam consumes the clearing-price index instead of the fixed rate once
 	// warm. Same set-before-capture contract as SetLiveExposureFn above. The
-	// index's ONLY consumer — ceiling valuation stays on FaceValuePriceSource
-	// (F-3 boundary; the D-044 swap is Phase-3 3.4).
+	// price index is for fees only. Mandate limits use native quantities.
 	app.MandateKeeper.SetTwapSource(app.SessionKeeper)
 	// wire the veil↔epoch cycle (D-068): veil's submit-time epoch-tag check needs
 	// IsDecryptableEpoch; epoch's drain-before-rotate needs HasInFlightForEpoch.
@@ -454,7 +439,7 @@ func NewConclaveApp(
 
 	// ---- CosmWasm / CVM (task 2.2, D-077/D-078) ----
 	//
-	// wasmd v0.54.x on the D-077 v0.50 line. The app/cvm bindings wired here
+	// wasmd v0.60.x on Cosmos SDK v0.53. The app/cvm bindings wired here
 	// are the ONLY write surface a contract has into Conclave modules: a
 	// curated escrow-msg allowlist with the calling contract's own address
 	// stamped as signer, and Any/Stargate passthrough disabled. MsgConclude is
@@ -488,8 +473,6 @@ func NewConclaveApp(
 		distrkeeper.NewQuerier(app.DistrKeeper),
 		app.IBCKeeper.ChannelKeeper, // ICS4Wrapper: no fee middleware in this stack
 		app.IBCKeeper.ChannelKeeper,
-		app.IBCKeeper.PortKeeper,
-		app.ScopedWasmKeeper,
 		app.TransferKeeper,
 		app.MsgServiceRouter(),
 		app.GRPCQueryRouter(),
@@ -505,6 +488,9 @@ func NewConclaveApp(
 
 	ibcRouter.AddRoute(wasmtypes.ModuleName, wasm.NewIBCHandler(app.WasmKeeper, app.IBCKeeper.ChannelKeeper, app.IBCKeeper.ChannelKeeper))
 	app.IBCKeeper.SetRouter(ibcRouter)
+	// Preserve the existing classic transfer and Wasm routes. A v2 application
+	// route needs its own packet and Mandate conformance tests before activation.
+	app.IBCKeeper.SetRouterV2(ibcapi.NewRouter())
 
 	if err := app.RegisterModules(
 		permissionedWasmModule{wasm.NewAppModule(app.appCodec, &app.WasmKeeper, app.StakingKeeper, app.AccountKeeper, app.BankKeeper, app.MsgServiceRouter(), wasmSubspace)},

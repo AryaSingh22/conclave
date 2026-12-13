@@ -21,6 +21,7 @@ import (
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
 	govtypes "github.com/cosmos/cosmos-sdk/x/gov/types"
 	govv1 "github.com/cosmos/cosmos-sdk/x/gov/types/v1"
+	transfertypes "github.com/cosmos/ibc-go/v10/modules/apps/transfer/types"
 
 	"github.com/AryaSingh22/conclave/x/mandate/keeper"
 	"github.com/AryaSingh22/conclave/x/mandate/types"
@@ -95,6 +96,7 @@ func setup(t testing.TB) *fixture {
 	)
 	encCfg := moduletestutil.MakeTestEncodingConfig()
 	banktypes.RegisterInterfaces(encCfg.InterfaceRegistry)
+	transfertypes.RegisterInterfaces(encCfg.InterfaceRegistry)
 	authz.RegisterInterfaces(encCfg.InterfaceRegistry)
 	govv1.RegisterInterfaces(encCfg.InterfaceRegistry)
 	types.RegisterInterfaces(encCfg.InterfaceRegistry)

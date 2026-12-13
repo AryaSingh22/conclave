@@ -6,15 +6,12 @@ import (
 	"github.com/AryaSingh22/conclave/x/escrow/types"
 )
 
-// InitGenesis writes the x/escrow store from genesis. Records are written and
-// their participant + sweep indexes rebuilt (the sweep index for any
-// non-terminal escrow on a swept condition class). NOTE: the OPTIMISTIC
-// committed content hash side-record (0x04) is NOT carried in the genesis proto
-// (D-073), so a mid-flight OPTIMISTIC escrow does not round-trip its
-// dispute-reveal commitment — operators should drain disputes before an
-// export/import (the drain-before-rotate discipline). DefaultGenesis is empty;
-// escrows are created at runtime by CONCLUDE.
+// InitGenesis restores SPEC §6.5 escrows, their participant and sweep indexes,
+// and the OPTIMISTIC reveal commitments. Funds are restored by bank genesis.
 func (k Keeper) InitGenesis(ctx sdk.Context, gs types.GenesisState) {
+	if err := gs.Validate(); err != nil {
+		panic(err)
+	}
 	store := k.storeService.OpenKVStore(ctx)
 	for i := range gs.Escrows {
 		esc := gs.Escrows[i]
@@ -38,16 +35,41 @@ func (k Keeper) InitGenesis(ctx sdk.Context, gs types.GenesisState) {
 			}
 		}
 	}
+	for _, c := range gs.Commitments {
+		id, err := types.IDBytes(c.EscrowId)
+		if err != nil {
+			panic(err)
+		}
+		if err := k.setCommit(ctx, id, c.ContentHash); err != nil {
+			panic(err)
+		}
+	}
 }
 
-// ExportGenesis dumps every escrow record in deterministic key order. The
-// OPTIMISTIC commit side-record is not exported (see InitGenesis).
+// ExportGenesis exports SPEC §6.5 records in deterministic escrow key order.
 func (k Keeper) ExportGenesis(ctx sdk.Context) *types.GenesisState {
 	gs := &types.GenesisState{}
+	store := k.storeService.OpenKVStore(ctx)
 	if err := k.IterateEscrows(ctx, func(esc types.Escrow) bool {
 		gs.Escrows = append(gs.Escrows, esc)
+		if classOf(esc) == classOptimistic {
+			id, err := types.IDBytes(esc.Id)
+			if err != nil {
+				panic(err)
+			}
+			hash, err := store.Get(types.CommitKey(id))
+			if err != nil {
+				panic(err)
+			}
+			if hash != nil {
+				gs.Commitments = append(gs.Commitments, types.OptimisticCommitment{EscrowId: esc.Id, ContentHash: hash})
+			}
+		}
 		return false
 	}); err != nil {
+		panic(err)
+	}
+	if err := gs.Validate(); err != nil {
 		panic(err)
 	}
 	return gs

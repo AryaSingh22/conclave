@@ -603,14 +603,10 @@ The `window.go:138` TODO is CLOSED. Real IBC USDC proven by a **two-chain ICS-20
 e2e** (ibctesting): voucher lands, values at face, `ibc/<hash>` ceilings BIND,
 fee converts cold→warm through the app-wired seam.
 
-**The boundaries were PINNED, not moved.** F-2 is *more* live now (real vouchers
-give unvalued `MsgTransfer` real value), so 2.5 deliberately did not touch the
-`spendIntent` switch — instead `TestSpendIntentF2BoundaryPin` asserts
-`MsgTransfer` values at zero **by name**, so task 3.4 flips it by a deliberate
-red rather than by drift. `FaceValuePriceSource` stays wired untouched; the TWAP
-has exactly ONE consumer (the fee seam) and is never offered to ceiling
-valuation, which is the containment argument that keeps this from being the
-D-044 problem.
+**Historical boundary.** At task 2.5, IBC transfers and non-coin offers
+were unvalued under mandates. D-105 supersedes this policy. The current
+checks include `TestIBCWindowAndFees` and `TestDelegatedOfferBudget`.
+The TWAP continues to affect fee conversion only.
 
 **Vector — RE-BASELINE (the one in Phase 2).** Sequenced for attribution with
 **zero dependency changes all task**: run #1 (proto regen + read-only plumbing)

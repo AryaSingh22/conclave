@@ -37,14 +37,12 @@ type SigilKeeper interface {
 // EndBlock step 7; D-059 — the split of the lifetime commitment from the
 // per-period window_spent).
 type MandateKeeper interface {
+	HasMandate(ctx sdk.Context, chamberID uint32, owner sdk.AccAddress) (bool, error)
+	SettleIntent(ctx sdk.Context, chamberID uint32, owner sdk.AccAddress, reserved sdk.Coins, bond sdk.Coin) error
 	DecommitIntent(ctx sdk.Context, chamberID uint32, grantee sdk.AccAddress, amount sdk.Coins) error
 }
 
-// PriceSource values intent give legs exactly as the ante handler does
-// (SPEC §6.2 step 4); the msg server uses it to persist charged_spend at
-// submission (D-041) and to compute the D-041 face-value scalar for the
-// §6.3 bond formula. Satisfied by mandatetypes.FaceValuePriceSource
-// (Phase 0) and by the x/session clearing-price source at 0.8.
+// PriceSource maps revealed assets to their native spending units.
 type PriceSource interface {
 	GiveLegValue(ctx sdk.Context, leg *IntentLeg) sdk.Coins
 }

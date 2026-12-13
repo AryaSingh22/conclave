@@ -1,11 +1,10 @@
 package app_test
 
 // Task 2.5 IBC-USDC e2e: two in-process Conclave chains, a REAL ICS-20
-// transfer channel, USDC minted on the counterparty (the Noble stand-in) and
+// transfer channel, test USDC minted on the counterparty (the Noble stand-in) and
 // transferred across — then the resulting ibc/<hash> voucher driven through
 // every 2.5 surface ON THE LIVE CHAIN STORE: FaceValuePriceSource face value
-// (the F-3 boundary carried exactly — data legs still zero, 3.4 owns the
-// swap), mandate ceiling drawdown in the voucher denom, and fee abstraction
+// and grant counting (D-105), mandate ceiling drawdown in the voucher denom, and fee abstraction
 // cold (fixed fallback) → warm (session TWAP) through the APP-WIRED seam.
 // The LIVE two-binary localnet + relayer demo is the §6 exit demo's scope
 // (recorded at the 2.5 plan stop, not a deviation).
@@ -27,8 +26,8 @@ import (
 	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
 	minttypes "github.com/cosmos/cosmos-sdk/x/mint/types"
 
-	transfertypes "github.com/cosmos/ibc-go/v8/modules/apps/transfer/types"
-	ibctesting "github.com/cosmos/ibc-go/v8/testing"
+	transfertypes "github.com/cosmos/ibc-go/v10/modules/apps/transfer/types"
+	ibctesting "github.com/cosmos/ibc-go/v10/testing"
 
 	"github.com/AryaSingh22/conclave/app"
 	mandatetypes "github.com/AryaSingh22/conclave/x/mandate/types"
@@ -42,21 +41,29 @@ func setupConclaveTestingApp() (ibctesting.TestingApp, map[string]json.RawMessag
 }
 
 func TestIBCUSDCVoucherEndToEnd(t *testing.T) {
-	ibctesting.DefaultTestingAppInit = setupConclaveTestingApp
-
-	coord := ibctesting.NewCoordinator(t, 2)
+	coord := ibctesting.NewCustomAppCoordinator(t, 2, setupConclaveTestingApp)
 	chainA := coord.GetChain(ibctesting.GetChainID(1)) // Conclave, receiving real USDC
 	chainB := coord.GetChain(ibctesting.GetChainID(2)) // issuer counterparty (Noble role)
 
 	path := ibctesting.NewPath(chainA, chainB)
 	path.EndpointA.ChannelConfig.PortID = ibctesting.TransferPort
 	path.EndpointB.ChannelConfig.PortID = ibctesting.TransferPort
-	path.EndpointA.ChannelConfig.Version = transfertypes.Version
-	path.EndpointB.ChannelConfig.Version = transfertypes.Version
-	coord.Setup(path)
+	path.EndpointA.ChannelConfig.Version = transfertypes.V1
+	path.EndpointB.ChannelConfig.Version = transfertypes.V1
+	path.Setup()
 
 	appA := chainA.App.(*app.ConclaveApp)
 	appB := chainB.App.(*app.ConclaveApp)
+
+	// ibc-go v10 requires explicit registration of light clients. Check
+	// both routes, including the one this Tendermint transfer does not use.
+	for _, clientID := range []string{"07-tendermint-0", "06-solomachine-0"} {
+		_, err := appA.IBCKeeper.ClientKeeper.Route(chainA.GetContext(), clientID)
+		require.NoError(t, err, clientID)
+	}
+	require.ElementsMatch(t, []string{"transfer", "wasm"}, appA.IBCKeeper.PortKeeper.Router.Keys())
+	require.True(t, appA.IBCKeeper.PortKeeper.Router.Sealed())
+	require.False(t, appA.IBCKeeper.ChannelKeeperV2.Router.HasRoute(transfertypes.PortID))
 
 	// mint USDC on the issuer chain and fund its sender
 	const usdc = "uusdc"
@@ -73,13 +80,13 @@ func TestIBCUSDCVoucherEndToEnd(t *testing.T) {
 	)
 	res, err := chainB.SendMsgs(msg)
 	require.NoError(t, err)
-	packet, err := ibctesting.ParsePacketFromEvents(res.Events)
+	packet, err := ibctesting.ParseV1PacketFromEvents(res.Events)
 	require.NoError(t, err)
 	require.NoError(t, path.RelayPacket(packet))
 
 	// the ibc/<hash> voucher landed on Conclave
-	voucherDenom := transfertypes.ParseDenomTrace(
-		transfertypes.GetPrefixedDenom(path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID, usdc),
+	voucherDenom := transfertypes.NewDenom(usdc,
+		transfertypes.NewHop(path.EndpointA.ChannelConfig.PortID, path.EndpointA.ChannelID),
 	).IBCDenom()
 	require.True(t, strings.HasPrefix(voucherDenom, "ibc/"))
 	ctxA := chainA.GetContext()
@@ -87,15 +94,25 @@ func TestIBCUSDCVoucherEndToEnd(t *testing.T) {
 	require.Equal(t, amount.Amount, appA.BankKeeper.GetBalance(ctxA, sender, voucherDenom).Amount,
 		"the full transferred amount arrives as the ibc/<hash> voucher")
 
-	// --- (1) F-3 boundary carried exactly: FaceValuePriceSource values the
-	// voucher COIN leg at face in its own denom; data legs still value zero.
+	// The v10 Denom RPC returns structured hops. Verify the same query the
+	// live demo relies on, including the escrow on the sending chain.
+	trace, err := appA.TransferKeeper.Denom(ctxA, &transfertypes.QueryDenomRequest{
+		Hash: strings.TrimPrefix(voucherDenom, "ibc/"),
+	})
+	require.NoError(t, err)
+	require.NotNil(t, trace.Denom)
+	require.Equal(t, usdc, trace.Denom.Base)
+	require.Equal(t, []transfertypes.Hop{transfertypes.NewHop(transfertypes.PortID, path.EndpointA.ChannelID)}, trace.Denom.Trace)
+	require.Equal(t, voucherDenom, trace.Denom.IBCDenom())
+	require.Equal(t, amount, appB.TransferKeeper.GetTotalEscrowForDenom(chainB.GetContext(), usdc))
+
+	// The voucher keeps its own denom and a data grant uses a separate unit.
 	voucherCoin := sdk.NewCoin(voucherDenom, math.NewInt(250))
 	coinLeg := veiltypes.IntentLeg{Asset: &veiltypes.IntentLeg_Coin{Coin: &voucherCoin}}
 	require.Equal(t, sdk.NewCoins(voucherCoin), mandatetypes.FaceValuePriceSource{}.GiveLegValue(ctxA, &coinLeg),
 		"a real-USDC coin leg values at face through the EXISTING price source")
 	dataLeg := veiltypes.IntentLeg{Asset: &veiltypes.IntentLeg_Data{Data: &veiltypes.DataGrant{ContentHash: []byte{1}}}}
-	require.Nil(t, mandatetypes.FaceValuePriceSource{}.GiveLegValue(ctxA, &dataLeg),
-		"F-3: data legs still value zero — the boundary is inherited, not moved")
+	require.Equal(t, sdk.NewCoins(sdk.NewInt64Coin("data/grant", 1)), mandatetypes.FaceValuePriceSource{}.GiveLegValue(ctxA, &dataLeg))
 
 	// --- (2) mandate ceilings in the voucher denom draw down and bind
 	docHash := sha256.Sum256([]byte("ibc-e2e-sigil"))

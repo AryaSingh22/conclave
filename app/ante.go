@@ -8,8 +8,8 @@ import (
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/cosmos/cosmos-sdk/x/auth/ante"
 
-	ibcante "github.com/cosmos/ibc-go/v8/modules/core/ante"
-	ibckeeper "github.com/cosmos/ibc-go/v8/modules/core/keeper"
+	ibcante "github.com/cosmos/ibc-go/v10/modules/core/ante"
+	ibckeeper "github.com/cosmos/ibc-go/v10/modules/core/keeper"
 
 	wasmkeeper "github.com/CosmWasm/wasmd/x/wasm/keeper"
 	wasmtypes "github.com/CosmWasm/wasmd/x/wasm/types"
@@ -135,7 +135,7 @@ func NewAnteHandler(options HandlerOptions) (sdk.AnteHandler, error) {
 		mandateante.NewMandateDecorator(options.MandateKeeper),
 		mandateante.NewFeeAbstractionDecorator(options.MandateKeeper),
 		// Task 2.17 (D-097 F-1): the SPEC §6.4 proposal-time bond slashes.
-		// LAST on purpose. The ante's store branch is the only one in v0.50
+		// LAST on purpose. The ante's store branch is the only one
 		// that survives a failing message, so this is where a penalty for a
 		// rejected proposal has to be written — and being last means no
 		// decorator after it can fail and roll that write back. It never

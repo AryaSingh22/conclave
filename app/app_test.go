@@ -53,7 +53,10 @@ func bootConclaveApp(t *testing.T, db dbm.DB, blocks int) *app.ConclaveApp {
 	)
 
 	genesisState := conclaveApp.DefaultGenesis()
-	for _, name := range []string{"capability", "ibc", "transfer"} {
+	if _, ok := genesisState["capability"]; ok {
+		t.Fatal("ibc-go v10 genesis must omit the retired capability module")
+	}
+	for _, name := range []string{"ibc", "transfer", "wasm"} {
 		if _, ok := genesisState[name]; !ok {
 			t.Fatalf("default genesis is missing manually wired module %q", name)
 		}

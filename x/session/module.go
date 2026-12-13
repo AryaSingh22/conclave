@@ -105,7 +105,10 @@ func (AppModule) ValidateGenesis(cdc codec.JSONCodec, _ client.TxEncodingConfig,
 	if err := cdc.UnmarshalJSON(bz, &gs); err != nil {
 		return fmt.Errorf("failed to unmarshal %s genesis state: %w", types.ModuleName, err)
 	}
-	return gs.Validate()
+	if err := gs.Validate(); err != nil {
+		return err
+	}
+	return keeper.ValidateGenesisReceipts(gs.Receipts)
 }
 
 // InitGenesis initializes the module state from genesis.

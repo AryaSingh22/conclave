@@ -96,7 +96,7 @@ directly.
 
 ### 1.3 What the node does NOT bound (resolver-repo obligations)
 
-All of X402_SURFACE.md §1.3 applies (fee spend not window-ceilinged;
+All of X402_SURFACE.md §1.3 applies (fees count against both limits;
 node-side dedup ≠ origin-side replay protection; ante pre-validation per
 D-085). Translation-specific additions:
 
@@ -138,7 +138,7 @@ Field contract as X402_SURFACE.md §3.1; the 7683-specific rules:
   CONSUMES orders, not the settlement venue (SPEC §9).
 - **`spend_commitment` derivation (D-065).** Declare **at least the coin
   give legs, per denom** — the order's Conclave-side max-spend equivalent.
-  The ante binds ceilings to `spend_commitment + bond` and never reads give
+  The ante binds ceilings to `spend_commitment + bond + fee` and never reads give
   legs, so a resolver **can** under-declare — but an under-declared fill
   **can never settle**: at the Reveal, an actual coin give exceeding the
   commitment in any denom turns the intent INVALID *before matching*
@@ -146,10 +146,9 @@ Field contract as X402_SURFACE.md §3.1; the 7683-specific rules:
   mandate window **retains** the charged commitment+bond (conservation
   posture). Under-declaration is self-punishing, not a ceiling escape —
   pinned end-to-end by `TestERC7683UnderDeclaredFillNeverSettles` (§7).
-  Boundary carried from AUDIT F-2: the cross-check bounds **coin** legs
-  only; data/service give legs are un-commitment-valued
-  (`TestSpendIntentF2BoundaryPin`; task 3.4 flips it). The fill direction
-  is coin-give, so the bound is real where this contract needs it.
+  D-105 also requires explicit grant counts and service units when a
+  delegated resolver offers those assets. See `TestDelegatedOfferBudget`.
+  A successful fill consumes its full declared maximum for the period.
 - **Conditions on translated intents (PHASE2_DESIGN §2.4 consent rule).**
   A delivery condition inside the resolver's signed payload is *delegated
   consent*, bounded by its mandate (D-075/D-076) — the resolver signs what
