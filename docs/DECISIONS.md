@@ -7467,3 +7467,41 @@ a 3,003-unit window with three 1,000-unit purchases and three fee units.
 It compares merchant and payer balances, checks the fourth purchase is
 denied, and retries across a gateway restart. External deployment,
 independent review and hosted CI remain open.
+
+## D-107 — Prepaid metered report channels for agent payments Phase 3
+
+**Scope.** One disposable devnet contract per payer, session key, report
+and merchant. The existing governance upload policy applies. No Go node,
+consensus message, Mandate allowlist or genesis rule changes. The channel
+uses the D-091 Rust toolchain and CosmWasm standard library pins and was
+exercised against the D-104 node. The [channel guide](../edge/channel/README.md)
+records the exact measurement procedure and trust assumptions.
+
+**Funding.** The operator checks an immutable, merchant-created instance,
+then funds its full capacity through the D-105 delegated bank transfer
+path. This bounds exposure at deposit time. The Mandate accounts for
+the full deposit and funding fee, even if a later bank transfer refunds
+unused value. Revocation controls future funding. A funded session key
+continues to authorize claims until closure or expiry.
+
+**Metering.** One signed Ed25519 sequence represents cumulative report
+units on one instance. Signed fields bind the chain, contract address,
+payer, merchant, asset, price, capacity, expiry and content digest.
+The gateway checks local chain state, admits only the next sequence or a
+retry, and stores the highest voucher before delivery. The SDKs enforce
+cumulative limits. This protocol has a separate endpoint from x402.
+
+**Closure.** The provider freezes its local ledger before exporting
+the last voucher. Only the merchant can redeem a voucher before expiry.
+Contract execution records closure, pays the merchant and sends the
+remaining mock USDC to the payer atomically. At or after expiry anyone
+can trigger a full refund to the payer of an unsettled balance. The
+contract cannot attest delivery. A merchant missing the deadline loses
+the opportunity to collect. A key holder signing outside the SDK is
+bounded by the deposit and contract terms.
+
+**Result.** On a local network, eight direct report calls used 966,880
+gas. Channel creation, funding and settlement used 485,571 gas together.
+The governance upload is shared infrastructure and excluded from this
+per-channel comparison. The measurement covers one workload with mock
+assets. It does not establish public-network pricing or throughput.

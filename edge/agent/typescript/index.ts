@@ -106,6 +106,47 @@ export class Agent {
     return expected;
   }
 
+  async channel() {
+    const response = await this.#get("/v1/channel");
+    check(response.ok, "channel unavailable");
+    const state = await response.json();
+    const t = state.terms;
+    check(t.payer === this.#config.payer && t.payee === this.#config.payee &&
+      typeof t.contract === "string" && /^conc1[ac-hj-np-z02-9]{58}$/.test(t.contract) &&
+      typeof t.sha256 === "string" && /^[0-9a-f]{64}$/.test(t.sha256), "unexpected channel");
+    units(t.expires);
+    check(units(t.capacity) <= 0xffffffff, "invalid capacity");
+    units(units(t.price) * t.capacity + 1);
+    check(Number.isSafeInteger(state.sequence) && state.sequence >= 0 &&
+      state.sequence <= t.capacity, "invalid sequence");
+    return state;
+  }
+
+  async use(channel: string, sequence: number, maxTotal: number) {
+    const state = await this.channel();
+    const t = state.terms;
+    check(t.contract === channel, "channel changed");
+    check(units(sequence) <= Math.min(t.capacity, state.sequence + 1), "invalid sequence");
+    const cumulative = sequence * t.price;
+    check(cumulative <= Math.min(units(maxTotal), this.#config.maxTotal), "cumulative amount exceeds limit");
+    if (sequence > state.sequence) {
+      check(cumulative <= units(state.automaticLimit) && !state.sealed && state.closedAtUnits === null && units(state.height) + 10 < t.expires &&
+        BigInt(state.balance) >= BigInt(t.price * t.capacity), "channel unavailable");
+    }
+    const message = ["conclave-meter-v1", "conclave-dev-1", channel, t.payer, t.payee,
+      "uusdc", t.price, t.capacity, t.expires, t.sha256, sequence].join("|");
+    const signature = sign(null, Buffer.from(message), this.#config.key).toString("base64");
+    const response = await this.#get("/v1/channel", {
+      "Channel-Voucher": Buffer.from(JSON.stringify({ sequence, signature })).toString("base64"),
+    });
+    check(response.ok, "retry with the same channel and sequence");
+    const content = Buffer.from(await response.arrayBuffer());
+    check(response.headers.get("Channel-Sequence") === String(sequence) &&
+      response.headers.get("Channel-Contract") === channel &&
+      createHash("sha256").update(content).digest("hex") === t.sha256, "invalid channel delivery");
+    return { channel, sequence, cumulative, report: JSON.parse(content.toString("utf8")) };
+  }
+
   async buy(requestId: string, maxTotal: number) {
     identifier(requestId);
     const limit = Math.min(units(maxTotal), this.#config.maxTotal);

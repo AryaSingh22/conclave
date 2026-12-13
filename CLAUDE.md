@@ -1280,6 +1280,10 @@ task's NARROWING edits as the trigger to re-check every item pointed at it
       all**, while four criteria across three documents required it — FLAG P3-B's
       shape recurring inside the same plan. New tasks **3.13/3.14/3.15/3.16**.
 
+- [x] **Agent payments roadmap, Phase 3 (D-107).** A prepaid CVM
+      channel batches signed report usage on top of the `53cf8c5` gateway.
+      See `edge/channel/README.md` for the local deployment, limits and
+      direct versus channel measurement. Release review remains separate.
 - [x] **Agent payments roadmap, Phase 2 (D-106).** The isolated
       `edge/agent` reference package exercises the delegated spending rules
       from `a831908` through Python, TypeScript, MCP and the Conclave x402

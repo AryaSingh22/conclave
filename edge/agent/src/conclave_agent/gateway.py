@@ -19,6 +19,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from .chain import Devnet
+from .meter import PATH, Meter, seal
 from .protocol import (
     FEE,
     NETWORK,
@@ -192,7 +193,7 @@ class Gateway:
             headers={"PAYMENT-RESPONSE": encode(receipt)},
         )
 
-    def app(self):
+    def app(self, meter=None):
         app = Starlette(
             routes=[
                 Route(RESOURCE, self.resource, methods=["GET"]),
@@ -200,6 +201,9 @@ class Gateway:
                 Route("/v1/receipts/{id}", self.status, methods=["GET"]),
             ]
         )
+
+        if meter is not None:
+            app.router.routes.append(Route(PATH, meter.handle, methods=["GET"]))
 
         async def protect(request, call_next):
             if request.headers.get("host") != self.host or "origin" in request.headers:
@@ -237,6 +241,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--db", type=Path, required=True)
     sub = parser.add_subparsers(dest="action", required=True)
+    sub.add_parser("seal").add_argument("channel")
     auth = sub.add_parser("approve")
     auth.add_argument("request_id")
     auth.add_argument("total", type=int)
@@ -251,7 +256,13 @@ def main():
     serve.add_argument("--price", type=int, required=True)
     serve.add_argument("--auto-limit", type=int, required=True)
     serve.add_argument("--report", type=Path, required=True)
+    serve.add_argument("--api-port", type=int)
+    serve.add_argument("--channel")
+    serve.add_argument("--channel-code", type=Path)
     args = parser.parse_args()
+    if args.action == "seal":
+        print(json.dumps(seal(args.db, args.channel)))
+        return
     if args.action == "approve":
         return approve(args.db, args.request_id, args.total, args.payee)
     chain = Devnet(args.home, args.rpc_port, args.payer)
@@ -266,8 +277,17 @@ def main():
         args.auto_limit,
         args.report.read_bytes(),
     )
+    meter = None
+    if args.channel or args.channel_code:
+        require(
+            args.channel and args.channel_code,
+            "channel address and code are both required",
+        )
+        meter = Meter(
+            gateway, args.channel, digest(args.channel_code.read_bytes()), args.api_port
+        )
     uvicorn.run(
-        gateway.app(),
+        gateway.app(meter),
         host="127.0.0.1",
         port=args.port,
         proxy_headers=False,
