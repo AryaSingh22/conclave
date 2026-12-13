@@ -28,6 +28,11 @@ tools to inspect the spending budget, buy a sample JSON report with mock
 USDC and recover its transaction after a retry. Use the supplied
 `conclave-exact` adapter. The gateway runs independently of the node build.
 
+For repeated purchases, the [metered channel demo](edge/channel/README.md)
+locks a fixed budget, signs cumulative usage off chain and pays the
+provider in one settlement. Its benchmark compares the same eight calls
+with direct payments and checks the unused balance comes back.
+
 ## Quickstart on Linux or WSL2
 
 Use the Git checkout in Linux. The Windows browsing mirror is overwritten

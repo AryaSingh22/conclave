@@ -37,3 +37,36 @@ test("reject a different merchant and enforce the operator cap including fees", 
   await assert.rejects(agent.buy("test-request-001", 2000), /unexpected quote/);
   assert.equal(get.mock.callCount(), 2);
 });
+
+test("bind the cumulative claim to the exact channel and enforce both caps", async t => {
+  const { createHash, createPublicKey, verify } = await import("node:crypto");
+  const content = '{"units":2}';
+  const sha256 = createHash("sha256").update(content).digest("hex");
+  const contract = "conc1" + "d".repeat(58);
+  const terms = { contract, payer: config.payer, payee: config.payee,
+    price: 10, capacity: 200, expires: 100, sha256 };
+  const state = { terms, sequence: 1, automaticLimit: 2000, sealed: false,
+    closedAtUnits: null, balance: "2000", height: 20 };
+  let claims = 0;
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.equal(url, "http://127.0.0.1:8402/v1/channel");
+    if (!options.headers) return Response.json(state);
+    const header = options.headers["Channel-Voucher"];
+    const claim = JSON.parse(Buffer.from(header, "base64").toString("utf8"));
+    const message = ["conclave-meter-v1", "conclave-dev-1", contract, config.payer,
+      config.payee, "uusdc", 10, 200, 100, sha256, 2].join("|");
+    assert.equal(claim.sequence, 2);
+    assert.ok(verify(null, Buffer.from(message), createPublicKey(config.key),
+      Buffer.from(claim.signature, "base64")));
+    claims++;
+    return new Response(content, { headers: { "Channel-Sequence": "2", "Channel-Contract": contract } });
+  });
+  await assert.rejects(agent.use(contract, 3, 100), /invalid sequence/);
+  await assert.rejects(agent.use(contract, 2, 19), /exceeds limit/);
+  await assert.rejects(agent.use(config.payer, 2, 20), /changed/);
+  const result = await agent.use(contract, 2, 20);
+  assert.equal(result.cumulative, 20);
+  state.sequence = 100;
+  await assert.rejects(agent.use(contract, 101, 2000), /exceeds limit/);
+  assert.equal(claims, 1);
+});

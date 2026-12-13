@@ -1,6 +1,7 @@
 """Small synchronous SDK. Client configuration belongs to the operator."""
 
 import argparse
+import base64
 import json
 import os
 import re
@@ -11,6 +12,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import load_pem_private_key
 from x402.schemas import PaymentRequired, SettleResponse
 
+from .meter import PATH, contract, voucher
 from .protocol import (
     FEE,
     NETWORK,
@@ -19,6 +21,7 @@ from .protocol import (
     canonical,
     decode,
     digest,
+    encode,
     identifier,
     offer,
     origin,
@@ -86,6 +89,55 @@ class Agent:
         require(canonical(quote) == canonical(expected), "unexpected quote")
         return quote
 
+    def channel(self):
+        state = self._get(PATH).raise_for_status().json()
+        t = state["terms"]
+        require(
+            t["payer"] == self.payer and t["payee"] == self.payee,
+            "unexpected channel accounts",
+        )
+        voucher(t, 1)
+        return state
+
+    def use(self, channel: str, sequence: int, max_total: int):
+        state = self.channel()
+        terms = state["terms"]
+        require(terms["contract"] == contract(channel), "channel changed")
+        message = voucher(terms, sequence)
+        amount = sequence * terms["price"]
+        require(
+            amount <= min(units(max_total), self.max_total),
+            "cumulative amount exceeds limit",
+        )
+        require(sequence <= state["sequence"] + 1, "skipped sequence")
+        if sequence > state["sequence"]:
+            require(
+                amount <= units(state["automaticLimit"])
+                and not state["sealed"]
+                and state["closedAtUnits"] is None
+                and state["height"] + 10 < terms["expires"]
+                and int(state["balance"]) >= terms["price"] * terms["capacity"],
+                "channel unavailable",
+            )
+        signature = base64.b64encode(self.key.sign(message)).decode()
+        result = self._get(
+            PATH,
+            {"Channel-Voucher": encode({"sequence": sequence, "signature": signature})},
+        )
+        result.raise_for_status()
+        require(
+            result.headers.get("Channel-Sequence") == str(sequence)
+            and result.headers.get("Channel-Contract") == channel
+            and digest(result.content) == terms["sha256"],
+            "invalid channel delivery",
+        )
+        return {
+            "channel": channel,
+            "sequence": sequence,
+            "cumulative": amount,
+            "report": result.json(),
+        }
+
     def buy(self, request_id: str, max_total: int):
         quote = self.quote()
         terms = quote["accepts"][0]
@@ -128,6 +180,11 @@ def main():
     sub.add_parser("keygen").add_argument("path", type=Path)
     sub.add_parser("quote")
     sub.add_parser("budget")
+    sub.add_parser("channel")
+    use = sub.add_parser("use")
+    use.add_argument("channel")
+    use.add_argument("sequence", type=int)
+    use.add_argument("max_total", type=int)
     sub.add_parser("receipt").add_argument("request_id")
     buy = sub.add_parser("buy")
     buy.add_argument("request_id")

@@ -1,0 +1,5 @@
+# Match the devnet contract toolchain in D-091. Rust 1.81 predates the
+# default Wasm reference-types change. Keep Cargo.lock for this toolchain.
+[toolchain]
+channel = "1.81.0"
+targets = ["wasm32-unknown-unknown"]

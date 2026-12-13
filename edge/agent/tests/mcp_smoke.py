@@ -16,12 +16,32 @@ async def run():
     async with stdio_client(params) as streams, ClientSession(*streams) as session:
         await session.initialize()
         tools = {t.name for t in (await session.list_tools()).tools}
-        assert tools == {"get_budget", "quote_report", "buy_report", "get_receipt"}
+        assert tools == {
+            "get_budget",
+            "quote_report",
+            "buy_report",
+            "get_receipt",
+            "get_channel",
+            "use_channel",
+        }
 
         async def call(name, **arguments):
             result = await session.call_tool(name, arguments)
             assert not result.isError, result.content
             return result.structuredContent
+
+        if "CONCLAVE_CHANNEL" in os.environ:
+            sequence = int(os.environ["CONCLAVE_UNITS"])
+            assert (await call("get_channel"))["sequence"] == sequence
+            result = await call(
+                "use_channel",
+                channel=os.environ["CONCLAVE_CHANNEL"],
+                sequence=sequence,
+                max_total=80,
+            )
+            assert result["report"]["observations"] == 24 and result["cumulative"] == 80
+            print("PASS stdio channel status and signed replay")
+            return
 
         assert (await call("get_budget"))["windowRemaining"] == 1001
         assert (await call("quote_report"))["accepts"][0]["amount"] == "1000"

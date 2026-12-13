@@ -4,7 +4,7 @@
   "type": "module",
   "exports": "./index.ts",
   "scripts": {
-    "test": "tsc --noEmit --target es2023 --module nodenext --strict --allowImportingTsExtensions --types node index.ts smoke.ts && node --test tests.mjs"
+    "test": "tsc --noEmit --target es2023 --module nodenext --strict --allowImportingTsExtensions --types node index.ts smoke.ts meter.ts && node --test tests.mjs"
   },
   "engines": {
     "node": ">=24"

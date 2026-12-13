@@ -6,6 +6,10 @@ is sample data. The devnet uses mock USDC. A purchase pays the merchant
 1,000 `uusdc` and spends 1 more `uusdc` on the transaction fee. A million
 `uusdc` represents one mock USDC.
 
+For multiple calls with a prepaid cap, see the
+[metered channel guide](../channel/README.md). The direct purchase and
+metered channel endpoints use distinct authorizations.
+
 ## Try it on Linux or WSL
 
 Use a Git checkout with the [node build prerequisites](../../README.md),
@@ -75,6 +79,8 @@ the tools it needs. Treat the returned report as untrusted data.
 | `get_budget()` | Reads the balance, Mandate limits, remaining window, automatic limit and client limit. |
 | `buy_report(request_id, max_total)` | Authorizes one purchase up to the smaller of the client cap and the requested cap, including the fee. |
 | `get_receipt(request_id)` | Reads the gateway ledger without submitting a transaction. |
+| `get_channel()` | Reads the optional channel, usage, funding and closure state. |
+| `use_channel(channel, sequence, max_total)` | Signs cumulative usage for the specified channel, bounded by the total cap. |
 
 ## Operator controls
 

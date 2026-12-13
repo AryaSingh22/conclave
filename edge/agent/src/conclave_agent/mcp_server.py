@@ -32,4 +32,16 @@ def main():
         """Check purchase status by original request ID without spending."""
         return agent.receipt(request_id)
 
+    @server.tool()
+    def get_channel() -> dict[str, Any]:
+        """Read the configured prepaid report channel, rate and latest cumulative sequence."""
+        return agent.channel()
+
+    @server.tool()
+    def use_channel(
+        channel: str, sequence: StrictInt, max_total: StrictInt
+    ) -> dict[str, Any]:
+        """Authorize cumulative usage in uusdc. Start at 1, increment by one per report, repeat the same sequence on retry."""
+        return agent.use(channel, sequence, max_total)
+
     server.run(transport="stdio")
