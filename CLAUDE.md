@@ -1280,6 +1280,10 @@ task's NARROWING edits as the trigger to re-check every item pointed at it
       all**, while four criteria across three documents required it — FLAG P3-B's
       shape recurring inside the same plan. New tasks **3.13/3.14/3.15/3.16**.
 
+- [x] **Agent payments roadmap, Phase 2 (D-106).** The isolated
+      `edge/agent` reference package exercises the delegated spending rules
+      from `a831908` through Python, TypeScript, MCP and the Conclave x402
+      adapter. See its README for the disposable devnet exercise and limits.
 - [x] **Agent payments roadmap, Phase 1 (D-105).** The development
       branch integrates the D-104 platform and the 3.4 spending policy.
       The agent roadmap has its own numbering. Deployment gates remain in

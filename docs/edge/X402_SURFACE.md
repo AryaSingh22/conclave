@@ -1,23 +1,20 @@
 # X402_SURFACE.md — the node-side contract for `conclave-x402-gateway`
 
-**What this is.** The binding surface contract between the Conclave node and
-the `conclave-x402-gateway` edge service (SPEC §9; PHASE2_DESIGN §2.3; D-083).
-The gateway is a **separate repo**: an off-chain x402 facilitator that speaks
-Coinbase's x402 HTTP handshake outward (402 → `X-PAYMENT` → verify →
-`X-PAYMENT-RESPONSE`) and, inward, submits intents/transfers on Conclave on
-behalf of paying agents, fronting gas and settling in `uusdc`. Its code and
-tests live in its own repository and are **not** part of this repo's build.
-This document is what that repository builds against: every endpoint, shape,
-and authority rule the gateway may rely on, and nothing else.
+**Local reference implementation (D-106).** The
+[agent package](../../edge/agent/README.md) runs separately from the node.
+It implements the direct transfer path with a dedicated delegated key,
+a single paid JSON resource and mock `uusdc` for both the price and fee.
+Its [x402 v2](https://github.com/x402-foundation/x402/blob/main/specs/x402-specification-v2.md)
+wire profile uses PAYMENT-REQUIRED, PAYMENT-SIGNATURE and PAYMENT-RESPONSE
+with the custom `conclave-exact` adapter. This exercise covers the local
+client and gateway. A separately deployed facilitator, general interoperability,
+the Sealed Intent path and verified delivery remain outside this exercise.
 
-**x402 protocol version posture (R4 advisory, PHASE3_PLAN §5.2).** The x402
-Foundation targets **spec v1.0 in Q3 2026**; backward-compatibility
-guarantees apply only after v1.0. The gateway targets the **v1.0 RC**, and
-the outward x402 HTTP surface (header names, payload schemas, verification
-flow) carries **pre-1.0 breakage risk** owned entirely by the gateway repo.
-The node-side surface in this document does **not** depend on any x402
-protocol detail — it is plain Conclave gRPC — so x402 spec drift never
-invalidates this contract, only the gateway's outward facade.
+**Node contract.** The sections below describe the node interfaces for
+the separately maintained gateway envisioned by SPEC §9, PHASE2_DESIGN
+§2.3 and D-083. References to X-PAYMENT and X-PAYMENT-RESPONSE describe
+the original v1 design. The chain handles signed Cosmos transactions
+independently of the gateway's outward HTTP version.
 
 **Contract stability.** Everything named here lives in `conclave.*.v1` proto
 packages at pinned commit lineage `dccd607`→`aa21274`. Fields are never

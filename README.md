@@ -20,6 +20,14 @@ The working tree uses Go 1.26.5, Cosmos SDK v0.53.9, CometBFT v0.38.27,
 ibc-go v10.7.0, wasmd v0.60.11 and Block SDK v2.1.5. The SDK family migration
 is in progress. Check `go.mod` for the exact build inputs.
 
+## Try an agent purchase
+
+The [agent quickstart](edge/agent/README.md) starts a disposable devnet and
+a local x402 v2 gateway. Use the Python client, TypeScript client or MCP
+tools to inspect the spending budget, buy a sample JSON report with mock
+USDC and recover its transaction after a retry. Use the supplied
+`conclave-exact` adapter. The gateway runs independently of the node build.
+
 ## Quickstart on Linux or WSL2
 
 Use the Git checkout in Linux. The Windows browsing mirror is overwritten

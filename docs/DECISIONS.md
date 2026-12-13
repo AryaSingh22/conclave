@@ -7432,3 +7432,38 @@ cover combined debits. The Linux package passed its checksums and the
 four-node development network reached epoch 1. An encrypted swap cleared,
 a single validator could not decrypt the test payload, and all four nodes
 agreed at heights 54 and 67. These are local results.
+
+## D-106 — Local delegated checkout for agent payments Phase 2
+
+**Scope.** Keep a standalone reference implementation in `edge/agent`
+so one checkout can exercise the node contract. Its package dependencies
+and processes are independent of the Go node. SPEC §9's external service
+and its broader interoperability goals remain separate work. This task
+changes no chain state format, message, keeper or consensus rule.
+
+**Authority.** One loopback gateway maps one Ed25519 public key to one
+dedicated delegated devnet payer, one payee and one JSON resource.
+The resource server and verifier share a process. The x402 v2 profile
+uses a custom `conclave-exact` scheme on `cosmos:conclave-dev-1`.
+A 60-second signed authorization binds the complete offer and request ID.
+The gateway uses the D-105 direct bank transfer path and charges a fixed
+one-unit mock `uusdc` fee through the Mandate's fee abstraction. The total
+must fit the client cap, caller cap, balance and both on-chain ceilings.
+A five-minute operator approval can exceed only the gateway automatic
+limit. The chain rechecks the actual debit at execution.
+
+**Failure handling.** Reserve a request ID and persist its signed
+transaction hash before submission. Only an indexed, successful commit
+permits delivery. A retry of a pending purchase queries that hash.
+Both SDKs repeat the same authorization once on HTTP 202. A crash between
+persistence and broadcast can strand an order for manual reconciliation.
+The local ledger must survive gateway restarts. A gateway receipt is
+evidence of the transaction the local gateway observed. Delivery still
+requires trust in that gateway.
+
+**Local validation.** Run the tests listed in the
+[agent guide](../edge/agent/README.md). The disposable network exercises
+a 3,003-unit window with three 1,000-unit purchases and three fee units.
+It compares merchant and payer balances, checks the fourth purchase is
+denied, and retries across a gateway restart. External deployment,
+independent review and hosted CI remain open.

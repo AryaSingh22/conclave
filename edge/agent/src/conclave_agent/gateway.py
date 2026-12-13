@@ -1,0 +1,275 @@
+"""One loopback gateway, one delegated payer and one paid JSON resource."""
+
+import argparse
+import json
+import os
+import sqlite3
+import subprocess
+import threading
+import time
+from contextlib import closing
+from pathlib import Path
+
+import httpx
+import uvicorn
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+from starlette.applications import Starlette
+from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.responses import JSONResponse, Response
+from starlette.routing import Route
+
+from .chain import Devnet
+from .protocol import (
+    FEE,
+    NETWORK,
+    RESOURCE,
+    Denied,
+    canonical,
+    digest,
+    encode,
+    identifier,
+    offer,
+    require,
+    units,
+    verify,
+)
+
+
+def approve(path, request_id, total, payee):
+    """Local operator-only command. No HTTP or MCP equivalent."""
+    with closing(sqlite3.connect(path)) as db, db:
+        changed = db.execute(
+            """UPDATE purchases SET status='approved', approved_until=?
+            WHERE id=? AND total=? AND payee=? AND status IN ('approval_required','approved')""",
+            (int(time.time()) + 300, identifier(request_id), units(total), payee),
+        )
+        require(changed.rowcount == 1, "no matching approval request")
+
+
+class Gateway:
+    def __init__(self, chain, db_path, key, port, payee, price, auto_limit, report):
+        self.chain = chain
+        self.path, self.key = db_path, key
+        self.report = canonical(json.loads(report))
+        self.quote = offer(port, chain.payer, payee, price, digest(self.report))
+        self.host = f"127.0.0.1:{port}"
+        self.price, self.payee = price, payee
+        self.auto_limit = units(auto_limit)
+        self.binding = digest(canonical(self.quote) + key.public_bytes_raw())
+        self.lock = threading.Lock()
+        with closing(self.connect()) as db, db:
+            db.execute("""CREATE TABLE IF NOT EXISTS purchases (
+                id TEXT PRIMARY KEY, binding TEXT NOT NULL, total INTEGER NOT NULL,
+                payee TEXT NOT NULL, status TEXT NOT NULL, approved_until INTEGER,
+                txhash TEXT UNIQUE, receipt TEXT)""")
+
+    def connect(self):
+        db = sqlite3.connect(self.path, timeout=20)
+        db.row_factory = sqlite3.Row
+        return db
+
+    def budget(self, request):
+        return JSONResponse({**self.chain.budget(), "automaticLimit": self.auto_limit})
+
+    def status(self, request):
+        with closing(self.connect()) as db:
+            row = db.execute(
+                "SELECT * FROM purchases WHERE id=?",
+                (identifier(request.path_params["id"]),),
+            ).fetchone()
+            if not row:
+                return JSONResponse({"status": "unknown"}, 404)
+            status = row["status"]
+            if status == "approved" and row["approved_until"] <= time.time():
+                status = "approval_required"
+            return JSONResponse(
+                {
+                    "status": status,
+                    "transaction": row["txhash"],
+                    "total": row["total"],
+                    "payTo": row["payee"],
+                    "receipt": json.loads(row["receipt"]) if row["receipt"] else None,
+                }
+            )
+
+    def resource(self, request):
+        header = request.headers.get("payment-signature")
+        if not header:
+            return JSONResponse(
+                self.quote, 402, headers={"PAYMENT-REQUIRED": encode(self.quote)}
+            )
+        with self.lock, closing(self.connect()) as db:
+            request_id, expires = verify(self.key, self.quote, header)
+            return self.purchase(db, request_id, expires)
+
+    def purchase(self, db, request_id, expires):
+        total = self.price + FEE
+        with db:
+            # Serialize claims across processes. No network submission inside this transaction.
+            db.execute("BEGIN IMMEDIATE")
+            db.execute(
+                """INSERT OR IGNORE INTO purchases(id,binding,total,payee,status)
+                           VALUES (?,?,?,?,'approval_required')""",
+                (request_id, self.binding, total, self.payee),
+            )
+            row = db.execute(
+                "SELECT * FROM purchases WHERE id=?", (request_id,)
+            ).fetchone()
+            require(
+                row["binding"] == self.binding,
+                "request ID already bound to other terms",
+            )
+            if row["status"] == "settled":
+                return self.deliver(json.loads(row["receipt"]))
+            if row["status"] == "failed":
+                return JSONResponse({"status": "failed"}, 409)
+            txhash = row["txhash"]
+            if not txhash:
+                if (
+                    total > self.auto_limit
+                    and (row["approved_until"] or 0) <= time.time()
+                ):
+                    return JSONResponse(
+                        {"status": "approval_required", "total": total}, 403
+                    )
+                budget = self.chain.budget()
+                require(
+                    total <= budget["availableTotal"], "insufficient delegated budget"
+                )
+                txhash, raw = self.chain.prepare(
+                    self.payee,
+                    self.price,
+                    "conclave:" + digest((self.binding + request_id).encode()),
+                    budget["height"],
+                )
+                deadline = (
+                    min(expires, row["approved_until"])
+                    if total > self.auto_limit
+                    else expires
+                )
+                require(time.time() < deadline, "authorization timed out")
+                db.execute(
+                    "UPDATE purchases SET status='pending',txhash=? WHERE id=?",
+                    (txhash, request_id),
+                )
+        # Persist the exact hash BEFORE submission. An unknown outcome can only
+        # be reconciled by lookup. Never create a replacement transfer.
+        if not row["txhash"]:
+            self.chain.broadcast(txhash, raw)
+        result = self.chain.confirm(txhash)
+        if result is None:
+            return JSONResponse({"status": "pending", "transaction": txhash}, 202)
+        height, code = result
+        with db:
+            if code:
+                db.execute(
+                    "UPDATE purchases SET status='failed' WHERE id=?", (request_id,)
+                )
+                return JSONResponse({"status": "failed"}, 409)
+            receipt = {
+                "success": True,
+                "network": NETWORK,
+                "transaction": txhash,
+                "payer": self.chain.payer,
+                "amount": str(self.price),
+                "extra": {
+                    **self.quote["accepts"][0]["extra"],
+                    "height": str(height),
+                    "payTo": self.payee,
+                    "requestId": request_id,
+                },
+            }
+            db.execute(
+                "UPDATE purchases SET status='settled',receipt=? WHERE id=?",
+                (json.dumps(receipt), request_id),
+            )
+        return self.deliver(receipt)
+
+    def deliver(self, receipt):
+        return Response(
+            self.report,
+            media_type="application/json",
+            headers={"PAYMENT-RESPONSE": encode(receipt)},
+        )
+
+    def app(self):
+        app = Starlette(
+            routes=[
+                Route(RESOURCE, self.resource, methods=["GET"]),
+                Route("/v1/budget", self.budget, methods=["GET"]),
+                Route("/v1/receipts/{id}", self.status, methods=["GET"]),
+            ]
+        )
+
+        async def protect(request, call_next):
+            if request.headers.get("host") != self.host or "origin" in request.headers:
+                return Response(status_code=403)
+            if request.method != "GET" or request.url.query:
+                return Response(status_code=405)
+            try:
+                response = await call_next(request)
+            except Denied as exc:
+                response = JSONResponse({"error": str(exc)}, 403)
+            except (
+                httpx.HTTPError,
+                subprocess.SubprocessError,
+                OSError,
+                RuntimeError,
+                sqlite3.Error,
+                KeyError,
+                ValueError,
+            ):
+                response = JSONResponse(
+                    {
+                        "error": "unavailable, check receipt and retry with the same request ID"
+                    },
+                    503,
+                )
+            response.headers["Cache-Control"] = "no-store"
+            return response
+
+        app.add_middleware(BaseHTTPMiddleware, dispatch=protect)
+        return app
+
+
+def main():
+    os.umask(0o077)
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--db", type=Path, required=True)
+    sub = parser.add_subparsers(dest="action", required=True)
+    auth = sub.add_parser("approve")
+    auth.add_argument("request_id")
+    auth.add_argument("total", type=int)
+    auth.add_argument("payee")
+    serve = sub.add_parser("serve")
+    serve.add_argument("--home", type=Path, required=True)
+    serve.add_argument("--rpc-port", type=int, default=26657)
+    serve.add_argument("--port", type=int, default=8402)
+    serve.add_argument("--payer", required=True)
+    serve.add_argument("--payee", required=True)
+    serve.add_argument("--agent-public-key", required=True)
+    serve.add_argument("--price", type=int, required=True)
+    serve.add_argument("--auto-limit", type=int, required=True)
+    serve.add_argument("--report", type=Path, required=True)
+    args = parser.parse_args()
+    if args.action == "approve":
+        return approve(args.db, args.request_id, args.total, args.payee)
+    chain = Devnet(args.home, args.rpc_port, args.payer)
+    key = Ed25519PublicKey.from_public_bytes(bytes.fromhex(args.agent_public_key))
+    gateway = Gateway(
+        chain,
+        args.db,
+        key,
+        args.port,
+        args.payee,
+        args.price,
+        args.auto_limit,
+        args.report.read_bytes(),
+    )
+    uvicorn.run(
+        gateway.app(),
+        host="127.0.0.1",
+        port=args.port,
+        proxy_headers=False,
+        access_log=False,
+    )

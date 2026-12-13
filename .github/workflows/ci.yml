@@ -112,3 +112,36 @@ jobs:
           export LOCALNET4_BASE="$(mktemp -d)"
           export CONCLAVED_BIN="$pkg/conclaved" CONCLAVE_DEMO_BIN="$pkg/conclave-demo"
           RUN_E2E=1 bash scripts/localnet4.sh
+
+  agent-payments:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: edge/agent
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Verify clients and gateway
+        run: |
+          python -m pip install 'uv==0.13.10'
+          uv sync --locked --python 3.13
+          uv run --locked ruff check src tests
+          uv run --locked ruff format --check src tests
+          uv run --locked pytest -q
+          npm ci --ignore-scripts --prefix typescript
+          npm test --prefix typescript
+      - uses: actions/setup-go@v5
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          go-version-file: go.mod
+      - name: Exercise delegated purchases against a disposable chain
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          make -C ../.. build
+          bash tests/localnet.sh

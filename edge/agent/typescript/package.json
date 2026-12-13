@@ -1,0 +1,16 @@
+{
+  "name": "@conclave/local-agent",
+  "private": true,
+  "type": "module",
+  "exports": "./index.ts",
+  "scripts": {
+    "test": "tsc --noEmit --target es2023 --module nodenext --strict --allowImportingTsExtensions --types node index.ts smoke.ts && node --test tests.mjs"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "typescript": "^5.9.3"
+  }
+}

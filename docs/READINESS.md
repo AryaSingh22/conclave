@@ -11,7 +11,7 @@ The product phases below are separate from the protocol task numbers.
 | Phase | Deliverable | Status |
 | --- | --- | --- |
 | 1 | SDK migration for a fresh network and delegated spend enforcement | Review branch, D-104 and D-105 |
-| 2 | Python SDK, MCP tools and x402 client and gateway | Pending |
+| 2 | Python and TypeScript SDKs, MCP tools and x402 client and gateway | [Local reference implementation](../edge/agent/README.md), D-106 |
 | 3 | Metered payment channels, batching and cost benchmarks | Pending |
 | 4 | Provider discovery and confidential quotes | Pending |
 | 5 | Verifiable delivery and provider reputation | Pending |

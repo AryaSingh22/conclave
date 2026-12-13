@@ -1,0 +1,18 @@
+[project]
+name = "conclave-agent"
+version = "0.1.0"
+description = "Local Conclave payments client, x402 gateway and MCP tools"
+requires-python = ">=3.11"
+dependencies = ["cryptography>=44", "httpx>=0.28,<1", "mcp>=1.30,<2", "pydantic>=2.11,<3", "starlette>=0.40,<1", "uvicorn>=0.31,<1", "x402>=2.31,<3"]
+
+[project.scripts]
+conclave-gateway = "conclave_agent.gateway:main"
+conclave-mcp = "conclave_agent.mcp_server:main"
+conclave-agent = "conclave_agent.client:main"
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.12"]
+
+[build-system]
+requires = ["hatchling>=1.26"]
+build-backend = "hatchling.build"
