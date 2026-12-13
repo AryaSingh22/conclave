@@ -15,7 +15,7 @@ The product phases below are separate from the protocol task numbers.
 | 3 | Metered payment channels, batching and cost benchmarks | [Local contract and benchmark](../edge/channel/README.md), D-107 |
 | 4 | Provider discovery and confidential quotes | [Local directory, encrypted offers and checkout](../edge/agent/PROVIDERS.md), D-108 |
 | 5 | Verifiable delivery and provider reputation | [Signed reports, independent verification and local history](../edge/agent/PROVIDERS.md#verify-a-delivery), D-109 |
-| 6 | Independent review, deployment rehearsals and public testnet | Pending |
+| 6 | Independent review, deployment rehearsals and public testnet | [Local recovery drill](TESTNET_REHEARSAL.md) and [review brief](AGENT_REVIEW.md) available, D-110. External review and public launch pending |
 
 For example, a delegated account with 500 units left can transfer 450
 and pay a 50-unit fee in that same denom. A fee of 51 exceeds the cap.
@@ -52,29 +52,18 @@ cleared the encrypted swap and agreed on the state before and after it.
 
 ### Four-validator rehearsal
 
-On Linux with Go, CGO, jq and patchelf, run the following from the Git root.
-The package includes both binaries and the selected shared Wasm library.
-Keep the directory together when copying it. It requires a compatible Linux
-host and libc. The checksums detect changes during the copy.
+Run `make testnet-rehearsal` on an isolated Linux host. Follow the
+[runbook](TESTNET_REHEARSAL.md) for prerequisites, the epoch alarms and
+the expected results. The manual CI job runs the same rehearsal and
+checks the alert rules. It publishes no keys or artifacts.
 
-```bash
-pkg=$(make --silent package-linux)
-(cd "$pkg" && sha256sum -c SHA256SUMS)
-LOCALNET4_BASE="$(mktemp -d)" CONCLAVED_BIN="$pkg/conclaved" \
-  CONCLAVE_DEMO_BIN="$pkg/conclave-demo" RUN_E2E=1 bash scripts/localnet4.sh
-```
+The [hosted Phase 5 merge run](https://github.com/AryaSingh22/conclave/actions/runs/49149739840)
+passed build and agent payments. The vector and rehearsal jobs were
+skipped. Require a fresh manual run for the release candidate.
 
-The manual CI workflow includes this rehearsal. It leaves the test keys on
-the ephemeral runner and publishes no artifacts. The commands passed locally
-on Linux x86-64. All four validators agreed at heights 54 and 67 in the Phase 1 run.
-A hosted run is still due.
-
-Use a fresh directory each time. The script stops its validators on exit
-and leaves the test keys and logs there. Keep those keys local. Check for
-both VEIL pass messages and four matching hashes before and after the swap.
-This rehearsal uses a fresh genesis. The previous database includes a
+This rehearsal uses a fresh genesis. The old database includes a
 capability store that the new chain no longer mounts. Do not start this
-binary on the previous data directory. A live store migration, the external
+binary on the previous data directory. A live store migration, an external
 relayer demo and cross-version state import remain separate checks.
 
 ## Restart procedure
@@ -96,12 +85,12 @@ relayer demo and cross-version state import remain separate checks.
    D-104 hash changes, revalidate the cryptographic dependencies and decide
    who maintains Block SDK and the Conclave verifier. Confirm release-family
    support and the live relayer before accepting the migration.
-2. **Run the independent review in parallel (3.1, 3.2).** Verify the
-   [scope](AUDIT_SCOPE_1.8.md) against the current tree, resolve the
+2. **Run the independent review in parallel (3.1, 3.2).** Review the
+   [updated scope](AGENT_REVIEW.md) against the agreed revision, resolve the
    adopt-or-audit decision and engage external reviewers. Record independent
    circuit review and trusted-setup evidence before mainnet.
 3. **Prepare the private rehearsal (3.4–3.7).** Exercise live epoch transitions and fuzz inputs, rehearse a
-   version migration, and prove the epoch-zero alert fires. Resolve the
+   version migration, and exercise the alert routes on independent hosts. Resolve the
    vesting policy and lint scope decisions (3.13, 3.14).
 4. **Before any public deployment (3.8–3.10)** settle economic parameters,
    governance, operating procedures and naming clearance. Require evidence

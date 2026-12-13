@@ -1,0 +1,26 @@
+groups:
+  - name: conclave-epoch
+    rules:
+      - alert: ConclaveEpochPlaintext
+        expr: conclave_epoch_state{state="plaintext"} == 1
+        labels:
+          severity: critical
+        annotations:
+          summary: "Epoch zero on {{ $labels.instance }}. Pause confidential submissions."
+      - alert: ConclaveKeyRotationFailed
+        expr: conclave_epoch_state{state="degraded"} == 1
+        labels:
+          severity: critical
+        annotations:
+          summary: "Key rotation failed on {{ $labels.instance }}. Check DKG registration and recovery."
+      - alert: ConclaveEpochUnknown
+        expr: |
+          conclave_epoch_state{state="unknown"} == 1
+          or (time() - conclave_epoch_probe_timestamp_seconds > 45)
+          or (up{job="conclave-validators"} == 0)
+          or (up{job="conclave-validators"} == 1 unless on(job, instance) conclave_epoch_probe_timestamp_seconds)
+          or absent(up{job="conclave-validators"})
+        labels:
+          severity: critical
+        annotations:
+          summary: "Missing or stale Conclave epoch observation. Check the node and the probe."

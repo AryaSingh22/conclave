@@ -1,0 +1,46 @@
+{
+  "scope": "localnet4",
+  "binaryCommit": "d19cfd25073c510d6cff81ee97216462f6121bec",
+  "genesisSHA256": "30c1bf3b8521f0be6294ee3d22302cecee721ac312ecfac422c308a95c95dcf2",
+  "packageManifestSHA256": "8ae0d227e44b9e8c8d764a06bc680628d5346ba7f80b267ceb79734404dde924",
+  "agreementHeights": [
+    55,
+    70,
+    97,
+    147
+  ],
+  "epochs": [
+    {
+      "state": "plaintext",
+      "epoch": 0,
+      "height": 2,
+      "key_sha256": null
+    },
+    {
+      "state": "active",
+      "epoch": 1,
+      "height": 57,
+      "key_sha256": "2d02d1bf302730c3d8742813b6c802372fa92864bc504f96fa66bd4033fea0b2"
+    },
+    {
+      "state": "active",
+      "epoch": 1,
+      "height": 72,
+      "key_sha256": "2d02d1bf302730c3d8742813b6c802372fa92864bc504f96fa66bd4033fea0b2"
+    },
+    {
+      "state": "degraded",
+      "epoch": 2,
+      "height": 96,
+      "key_sha256": "a49d310bda09321343d02daba775ebf2233e9c7b9f366edc4f3c95b64bed68f8"
+    },
+    {
+      "state": "active",
+      "epoch": 4,
+      "height": 146,
+      "key_sha256": "c1d430609cad8872aeb05aad4f7de581480c8ba6b57bb41dac88518e2b56ac2a"
+    }
+  ],
+  "encryptedSwap": true,
+  "earlyRevealRefused": true
+}
