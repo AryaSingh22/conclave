@@ -31,7 +31,9 @@ USDC and recover its transaction after a retry. Use the supplied
 Use the [provider discovery demo](edge/agent/PROVIDERS.md) to find
 approved services by Sigil, request encrypted offers from two providers
 and pay one of them. Discovery and comparison spend no funds. On-chain
-payment amounts and recipients remain public.
+payment amounts and recipients remain public. Buyers can
+[verify a delivery](edge/agent/PROVIDERS.md#verify-a-delivery) against
+their own node and check a provider’s history before buying again.
 
 For repeated purchases, the [metered channel demo](edge/channel/README.md)
 locks a fixed budget, signs cumulative usage off chain and pays the

@@ -1280,6 +1280,10 @@ task's NARROWING edits as the trigger to re-check every item pointed at it
       all**, while four criteria across three documents required it — FLAG P3-B's
       shape recurring inside the same plan. New tasks **3.13/3.14/3.15/3.16**.
 
+- [x] **Agent payments roadmap, Phase 5 (D-109).** Extend the marketplace
+      from `5e718ec` with signed delivery evidence, local buyer history and
+      verification against a trusted node. Native reputation stays separate.
+      See `edge/agent/PROVIDERS.md` for recovery and verification limits.
 - [x] **Agent payments roadmap, Phase 4 (D-108).** Extend the local
       agent package from `3393a48` with Sigil discovery, sealed quote
       requests and responses, and explicit selection under a spending cap.

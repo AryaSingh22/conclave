@@ -7548,3 +7548,31 @@ lower offer and MCP explicitly selects the higher one. The localnet
 test checks the three fee units, both provider balances, restart replay,
 conflicting orders and partial availability. Independent proof of
 delivery and reputation are separate work.
+
+## D-109 — Bind marketplace payments to signed delivery evidence
+
+A selected D-108 offer goes through a bank transfer. Native Sigil
+reputation changes on Session settlement and escrow dispute resolution.
+We retain those semantics. The gateway displays native reputation next
+to outcomes recorded by this payer for each provider and service. This
+phase changes the agent package only.
+
+Before payment the provider signs the hash of the complete offer and
+the actual report digest and size. The gateway compares its staged bytes,
+then saves the dispatch and report in the transaction that reserves the
+payment hash. The public memo commits to the signed dispatch. The SDK
+checks the returned bytes and signs the dispatch hash, transaction and
+height. Retries reuse the stored report and transaction. Only a settled
+order with a valid acknowledgement earns local credit.
+
+A conflicting digest signed for the same offer stops the transfer. A
+later successful order with operator approval clears the gate. Sequence
+order prevents a delayed acknowledgement for an older order from
+clearing it. Transport failures and invalid signatures remain neutral.
+
+The [verification guide](../edge/agent/PROVIDERS.md#verify-a-delivery)
+covers independent checks against a trusted node. The local ledger and
+exports contain private data. Verification depends on the current Sigil
+and an indexed transaction. It establishes agreement on report bytes,
+subject to trust in the keys and node. Report truth, escrow, refunds and
+public reputation for bank transfers remain outside this workflow.

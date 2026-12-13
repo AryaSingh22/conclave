@@ -40,6 +40,11 @@ jq -e '(.offers|map(.amount))==[460,740]' "$work/offers.json"
 conclave-agent budget | jq -e '.windowRemaining==3003'
 jq '.offers[0]' "$work/offers.json" | conclave-agent accept 461 > "$work/first.json"
 jq -e '.report.provider=="operator" and .receipt.amount=="460"' "$work/first.json"
+conclave-verify --api-port "$API_PORT" < "$work/first.json" | jq -e '.verified'
+if jq '.report.observations=25' "$work/first.json" | conclave-verify --api-port "$API_PORT"; then
+    echo "accepted altered report" >&2
+    exit 1
+fi
 kill "$gateway"
 wait "$gateway" || true
 start_gateway 1100
@@ -49,6 +54,16 @@ conclave-agent budget | jq -e '.windowRemaining==2542'
 echo 'PASS Python discovery, private offers, selected purchase and restart'
 node typescript/market.ts
 CONCLAVE_MARKET=1 python tests/mcp_smoke.py
+conclave-agent quotes weather.daily market-mismatch-001 800 | jq -e '.offers[1]' > "$work/mismatch.json"
+echo '{"observations":99}' > "$work/carol.json"
+if conclave-agent accept 741 < "$work/mismatch.json" 2>"$work/mismatch.log"; then
+    echo "accepted changed report" >&2
+    exit 1
+fi
+conclave-agent receipt market-mismatch-001 | jq -e '.status=="mismatch" and .transaction==null'
+conclave-agent reputation "$(jq -r .sigil "$work/mismatch.json")" |
+    jq -e '.local.verified==1 and .local.mismatched==1 and .local.requiresApproval and (.chain.score|tonumber)==0'
+echo 'PASS independent proof verification, signed mismatch and reputation gate'
 kill "${providers[0]}"
 wait "${providers[0]}" || true
 providers=("${providers[1]}")

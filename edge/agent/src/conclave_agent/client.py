@@ -16,6 +16,7 @@ from nacl.exceptions import CryptoError
 from nacl.public import PrivateKey
 from x402.schemas import PaymentRequired, SettleResponse
 
+from .delivery import DELIVERIES, check_report, received
 from .meter import PATH, contract, voucher
 from .protocol import (
     FEE,
@@ -78,6 +79,25 @@ class Agent:
             trust_env=False,
             timeout=35,
         )
+
+    def _post(self, path, headers):
+        return httpx.post(
+            self.url + path,
+            headers=headers,
+            trust_env=False,
+            follow_redirects=False,
+            timeout=10,
+        )
+
+    def reputation(self, sigil: str):
+        return (
+            self._get(PROVIDERS + "/" + hex32(sigil) + "/reputation")
+            .raise_for_status()
+            .json()
+        )
+
+    def verify_delivery(self, request_id: str):
+        return self._get(DELIVERIES + identifier(request_id)).raise_for_status().json()
 
     def budget(self):
         budget = self._get("/v1/budget").raise_for_status().json()
@@ -225,13 +245,13 @@ class Agent:
         else:
             fresh(fields["expiresAt"])
         return self._pay(
-            fields["requestId"], max_total, payment(self.port, bid), CHECKOUT
+            fields["requestId"], max_total, payment(self.port, bid), CHECKOUT, provider
         )
 
     def buy(self, request_id: str, max_total: int):
         return self._pay(request_id, max_total, self.quote(), RESOURCE)
 
-    def _pay(self, request_id, max_total, quote, path):
+    def _pay(self, request_id, max_total, quote, path, provider=None):
         terms = quote["accepts"][0]
         total = int(terms["amount"]) + FEE
         require(
@@ -264,7 +284,30 @@ class Agent:
             and digest(response.content) == terms["extra"]["sha256"],
             "invalid receipt or report",
         )
-        return {"receipt": receipt, "report": response.json()}
+        purchase = {"receipt": receipt, "report": response.json()}
+        if provider:
+            require(
+                re.fullmatch("[1-9][0-9]*", str(result.extra.get("height")))
+                and result.extra.get("payer") == self.payer,
+                "invalid delivery receipt",
+            )
+            check_report(
+                provider,
+                terms["extra"]["providerQuote"],
+                result.extra.get("dispatch"),
+                response.content,
+            )
+            ack = signed(self.key, received(receipt))
+            confirmation = self._post(
+                DELIVERIES + request_id, {"Delivery-Ack": encode(ack)}
+            )
+            require(
+                confirmation.status_code == 200
+                and confirmation.json().get("acknowledged") is True,
+                "payment settled, retry the same offer to confirm delivery",
+            )
+            purchase["acknowledgement"] = ack
+        return purchase
 
 
 def main():
@@ -285,6 +328,8 @@ def main():
     use.add_argument("channel")
     use.add_argument("sequence", type=int)
     use.add_argument("max_total", type=int)
+    sub.add_parser("reputation").add_argument("sigil")
+    sub.add_parser("verify_delivery").add_argument("request_id")
     sub.add_parser("receipt").add_argument("request_id")
     buy = sub.add_parser("buy")
     buy.add_argument("request_id")

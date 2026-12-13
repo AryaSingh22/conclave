@@ -17,6 +17,7 @@ dependencies = [
 [project.scripts]
 conclave-gateway = "conclave_agent.gateway:main"
 conclave-provider = "conclave_agent.provider:main"
+conclave-verify = "conclave_agent.delivery:main"
 conclave-mcp = "conclave_agent.mcp_server:main"
 conclave-agent = "conclave_agent.client:main"
 

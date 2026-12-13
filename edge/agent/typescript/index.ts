@@ -43,6 +43,7 @@ function hex32(value: string) {
 interface Provider {
   kind: string; network: string; service: string; sigil: string; payTo: string;
   signing: string; box: string;
+  history: { verified: number; unconfirmed: number; mismatched: number; requiresApproval: boolean };
 }
 
 interface Inquiry {
@@ -95,6 +96,18 @@ export class Agent {
     const budget = await result.json();
     check(budget.payer === this.#config.payer, "unexpected delegated payer");
     return { ...budget, clientLimit: this.#config.maxTotal };
+  }
+
+  async reputation(sigil: string) {
+    const result = await this.#get("/v1/providers/" + hex32(sigil) + "/reputation");
+    check(result.ok, "reputation unavailable");
+    return result.json();
+  }
+
+  async verifyDelivery(id: string) {
+    const result = await this.#get("/v1/deliveries/" + identifier(id));
+    check(result.ok, "delivery verification failed");
+    return result.json();
   }
 
   async receipt(id: string) {
@@ -250,7 +263,7 @@ export class Agent {
         payTo: bid.payTo, maxTimeoutSeconds: 60,
         extra: { payer: bid.payer, fee: String(fee), sha256: bid.sha256, providerQuote: bid } }],
     };
-    return this.#pay(bid.requestId, limit, challenge, path);
+    return this.#pay(bid.requestId, limit, challenge, path, provider);
   }
 
   async buy(requestId: string, maxTotal: number) {
@@ -259,7 +272,7 @@ export class Agent {
     return this.#pay(requestId, limit, await this.quote(), "/v1/report");
   }
 
-  async #pay(requestId: string, limit: number, challenge: Awaited<ReturnType<Agent["quote"]>>, path: string) {
+  async #pay(requestId: string, limit: number, challenge: Awaited<ReturnType<Agent["quote"]>>, path: string, provider?: Provider) {
     const { x402Version, resource, accepts: [accepted] } = challenge;
     check(Number(accepted.amount) + fee <= limit, "price plus fee exceeds limit");
     const expiresAt = Math.floor(Date.now() / 1000) + accepted.maxTimeoutSeconds;
@@ -285,6 +298,28 @@ export class Agent {
       receipt.extra.fee === String(fee) && receipt.extra.sha256 === accepted.extra.sha256 &&
       createHash("sha256").update(content).digest("hex") === accepted.extra.sha256,
       "invalid receipt or report");
-    return { receipt, report: JSON.parse(content.toString("utf8")) };
+    const report = JSON.parse(content.toString("utf8"));
+    if (!provider) return { receipt, report };
+    check(receipt.extra.payer === this.#config.payer && typeof receipt.extra.height === "string" &&
+      /^[1-9][0-9]*$/.test(receipt.extra.height), "invalid delivery receipt");
+    const statement = receipt.extra.dispatch;
+    const { signature: providerSignature, ...fields } = statement;
+    const hash = (value: unknown) => createHash("sha256").update(canonical(value)).digest("hex");
+    check(isDeepStrictEqual(fields, {
+      kind: "conclave-dispatch-v1", offerHash: hash(receipt.extra.providerQuote),
+      sha256: accepted.extra.sha256, size: content.length,
+    }) && sodium.crypto_sign_verify_detached(Buffer.from(providerSignature, "base64"),
+      Buffer.from(canonical(fields)), Buffer.from(hex32(provider.signing), "hex")), "invalid dispatch");
+    const proof = { kind: "conclave-received-v1", dispatchHash: hash(statement),
+      transaction: receipt.transaction, height: receipt.extra.height };
+    const acknowledgement = { ...proof,
+      signature: sign(null, Buffer.from(canonical(proof)), this.#config.key).toString("base64") };
+    const confirmation = await fetch(this.#url + "/v1/deliveries/" + requestId, {
+      method: "POST", redirect: "error", signal: AbortSignal.timeout(10000),
+      headers: { "Delivery-Ack": Buffer.from(canonical(acknowledgement)).toString("base64") },
+    });
+    check(confirmation.ok && (await confirmation.json()).acknowledged === true,
+      "payment settled, retry the same offer to confirm delivery");
+    return { receipt, report, acknowledgement };
   }
 }

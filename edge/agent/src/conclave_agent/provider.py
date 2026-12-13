@@ -17,7 +17,8 @@ from starlette.applications import Starlette
 from starlette.responses import Response
 from starlette.routing import Route
 
-from .protocol import canonical, digest, require, units
+from .delivery import dispatch
+from .protocol import canonical, decode, digest, encode, require, units
 from .quotes import (
     PREFIX,
     check_signature,
@@ -29,6 +30,7 @@ from .quotes import (
     seal,
     signed,
     unseal,
+    validate,
 )
 
 
@@ -36,7 +38,19 @@ class Provider:
     def __init__(self, doc, key, box, sigil, buyer, price, report):
         self.doc = {**doc, "sigil": hex32(sigil)}
         self.key, self.box, self.buyer = key, box, buyer
-        self.price, self.sha = units(price), digest(canonical(json.loads(report)))
+        self.report = report
+        self.price, self.sha = units(price), digest(self.read_report())
+
+    def read_report(self):
+        raw = self.report.read_bytes() if isinstance(self.report, Path) else self.report
+        return canonical(json.loads(raw))
+
+    def attest(self, bid):
+        fields = validate(
+            self.doc, bid, bid["payer"], self.buyer.public_bytes_raw().hex()
+        )
+        fresh(fields["expiresAt"])
+        return signed(self.key, dispatch(bid, self.read_report()))
 
     def respond(self, packet):
         fields = check_signature(self.buyer, unseal(self.box, packet))
@@ -64,11 +78,19 @@ class Provider:
                 and not request.url.query,
                 "local requests only",
             )
+            if request.url.path == "/dispatch":
+                statement = self.attest(decode(request.headers.get("Delivery-Quote")))
+                return Response(
+                    headers={
+                        "Delivery-Statement": encode(statement),
+                        "Cache-Control": "no-store",
+                    }
+                )
             packet = self.respond(request.headers.get("Quote-Request"))
             return Response(
                 headers={"Quote-Response": packet, "Cache-Control": "no-store"}
             )
-        except (ValueError, TypeError, KeyError, CryptoError):
+        except (ValueError, TypeError, KeyError, OSError, RecursionError, CryptoError):
             return Response(status_code=403)
 
 
@@ -136,9 +158,14 @@ def main():
         args.sigil,
         buyer,
         int(args.price_file.read_text()),
-        args.report.read_bytes(),
+        args.report,
     )
-    app = Starlette(routes=[Route("/quote", provider.handle, methods=["GET"])])
+    app = Starlette(
+        routes=[
+            Route(path, provider.handle, methods=["GET"])
+            for path in ("/quote", "/dispatch")
+        ]
+    )
     uvicorn.run(
         app, host="127.0.0.1", port=doc["port"], proxy_headers=False, access_log=False
     )
