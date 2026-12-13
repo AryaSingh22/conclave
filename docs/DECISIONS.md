@@ -7505,3 +7505,46 @@ gas. Channel creation, funding and settlement used 485,571 gas together.
 The governance upload is shared infrastructure and excluded from this
 per-channel comparison. The measurement covers one workload with mock
 assets. It does not establish public-network pricing or throughput.
+
+## D-108 — Discover approved providers and request private quotes
+
+**Scope.** The agent roadmap's fourth phase adds off-chain services and
+clients to the D-106 gateway. The node, Sigil schema, D-105 spending
+checks and D-107 contract stay unchanged. See the
+[guide](../edge/agent/PROVIDERS.md) for the executable local workflow.
+
+**Identity.** Use a curated set of Sigil IDs, controller addresses and
+loopback ports. Each controller registers an inline canonical public
+document with its service, network, payee, port, Ed25519 verification
+key and sealed-box public key. The gateway resolves the Sigil again on
+each request and checks the controller, document hash and pinned values.
+It never follows a metadata URL or accepts an endpoint from an agent.
+This requires trust in the local node and gateway. Enrollment, removal
+and rotation are operator decisions.
+
+**Privacy.** The client signs a separate inquiry for each provider and
+uses a fresh reply key per inquiry. The quote service checks the pinned
+buyer key. It signs the inquiry fields together with the exact amount,
+fee and content digest. Both directions use libsodium sealed boxes with
+fixed-size padded plaintext. The provider's private pricing file and
+identity stay with its process. The cap stays with the buyer. The local
+directory relays opaque packets. Buyer applications and MCP hosts see
+decrypted prices. Routing, service identities and the final transfer
+remain observable. Neither the Veil nor confidential bank transfers
+participate in this path.
+
+**Checkout.** A signed quote is valid for up to 180 seconds. The client
+chooses an offer explicitly. The payment authorization covers the entire
+selected quote. The gateway checks both signatures, the order ID, the
+current Sigil, report digest and expiry, then uses the existing approval,
+budget and durable transaction handling. Only an existing transaction
+can be reconciled after quote expiry. The same order cannot pay a second
+provider. A changed controller or report can prevent redelivery. Keep the
+payment ledger and report copies available during reconciliation.
+
+**Exercise.** Two independently keyed pricing services quote 460 and
+740 mock uusdc for a sample report. Python and TypeScript select the
+lower offer and MCP explicitly selects the higher one. The localnet
+test checks the three fee units, both provider balances, restart replay,
+conflicting orders and partial availability. Independent proof of
+delivery and reputation are separate work.

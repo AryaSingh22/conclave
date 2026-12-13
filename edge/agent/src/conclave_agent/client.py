@@ -5,11 +5,15 @@ import base64
 import json
 import os
 import re
+import sys
+import time
 from pathlib import Path
 
 import httpx
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import load_pem_private_key
+from nacl.exceptions import CryptoError
+from nacl.public import PrivateKey
 from x402.schemas import PaymentRequired, SettleResponse
 
 from .meter import PATH, contract, voucher
@@ -27,6 +31,21 @@ from .protocol import (
     origin,
     require,
     units,
+)
+from .quotes import (
+    CHECKOUT,
+    LIFETIME,
+    PROVIDERS,
+    fresh,
+    hex32,
+    inquiry,
+    payment,
+    quoted,
+    seal,
+    service,
+    signed,
+    unseal,
+    validate,
 )
 
 
@@ -138,8 +157,81 @@ class Agent:
             "report": result.json(),
         }
 
+    def discover(self, name: str):
+        service(name)
+        directory = self._get(PROVIDERS).raise_for_status().json()
+        return {
+            "providers": [p for p in directory["providers"] if p["service"] == name],
+            "unavailable": directory["unavailable"],
+        }
+
+    def quotes(self, name: str, request_id: str, max_total: int):
+        identifier(request_id)
+        cap = min(self.max_total, units(max_total))
+        directory = self.discover(name)
+        agent = self.key.public_key().public_bytes_raw().hex()
+        offers = []
+        over_limit = 0
+        for provider in directory["providers"]:
+            sigil = hex32(provider["sigil"])
+            try:
+                reply = PrivateKey.generate()
+                request = inquiry(
+                    provider,
+                    self.payer,
+                    agent,
+                    request_id,
+                    bytes(reply.public_key).hex(),
+                    int(time.time()) + LIFETIME,
+                )
+                packet = seal(provider["box"], signed(self.key, request))
+                response = self._get(
+                    f"{PROVIDERS}/{sigil}/quote", {"Quote-Request": packet}
+                )
+                bid = unseal(
+                    reply, response.raise_for_status().headers.get("Quote-Response")
+                )
+                fields = validate(provider, bid, self.payer, agent)
+                require(
+                    fields == quoted(request, fields["amount"], fields["sha256"]),
+                    "unexpected reply",
+                )
+                fresh(fields["expiresAt"])
+                if fields["amount"] + FEE <= cap:
+                    offers.append(bid)
+                else:
+                    over_limit += 1
+            except (httpx.HTTPError, KeyError, TypeError, ValueError, CryptoError):
+                directory["unavailable"].append(sigil)
+        offers.sort(key=lambda bid: (bid["amount"], bid["sigil"]))
+        return {
+            "offers": offers,
+            "unavailable": directory["unavailable"],
+            "overLimit": over_limit,
+        }
+
+    def accept(self, bid: dict, max_total: int):
+        directory = self.discover(bid["service"])
+        provider = next(
+            (p for p in directory["providers"] if p["sigil"] == bid["sigil"]), None
+        )
+        require(provider, "provider unavailable")
+        fields = validate(
+            provider, bid, self.payer, self.key.public_key().public_bytes_raw().hex()
+        )
+        if fields["expiresAt"] <= time.time():
+            # Only reconciliation can outlive the seller's quote.
+            require(self.receipt(fields["requestId"])["transaction"], "expired quote")
+        else:
+            fresh(fields["expiresAt"])
+        return self._pay(
+            fields["requestId"], max_total, payment(self.port, bid), CHECKOUT
+        )
+
     def buy(self, request_id: str, max_total: int):
-        quote = self.quote()
+        return self._pay(request_id, max_total, self.quote(), RESOURCE)
+
+    def _pay(self, request_id, max_total, quote, path):
         terms = quote["accepts"][0]
         total = int(terms["amount"]) + FEE
         require(
@@ -147,10 +239,10 @@ class Agent:
             "price plus fee exceeds limit",
         )
         header = authorize(self.key, quote, request_id)
-        response = self._get(RESOURCE, {"PAYMENT-SIGNATURE": header})
+        response = self._get(path, {"PAYMENT-SIGNATURE": header})
         if response.status_code == 202:
             # Same signed ID reconciles the existing hash. Never reprice on timeout.
-            response = self._get(RESOURCE, {"PAYMENT-SIGNATURE": header})
+            response = self._get(path, {"PAYMENT-SIGNATURE": header})
         if response.status_code != 200:
             raise ValueError(
                 f"payment status {response.status_code}, check receipt for {request_id} before retrying with the same ID"
@@ -166,7 +258,8 @@ class Agent:
             and result.extra
             and result.extra.get("requestId") == request_id
             and result.extra.get("fee") == str(FEE)
-            and result.extra.get("payTo") == self.payee
+            and result.extra.get("payTo") == terms["payTo"]
+            and result.extra.get("providerQuote") == terms["extra"].get("providerQuote")
             and result.extra.get("sha256") == terms["extra"]["sha256"]
             and digest(response.content) == terms["extra"]["sha256"],
             "invalid receipt or report",
@@ -179,6 +272,13 @@ def main():
     sub = parser.add_subparsers(dest="action", required=True)
     sub.add_parser("keygen").add_argument("path", type=Path)
     sub.add_parser("quote")
+    sub.add_parser("discover").add_argument("name")
+    quotes = sub.add_parser("quotes")
+    quotes.add_argument("name")
+    quotes.add_argument("request_id")
+    quotes.add_argument("max_total", type=int)
+    accept = sub.add_parser("accept", help="read one signed offer as JSON on stdin")
+    accept.add_argument("max_total", type=int)
     sub.add_parser("budget")
     sub.add_parser("channel")
     use = sub.add_parser("use")
@@ -208,4 +308,6 @@ def main():
         return
     agent = Agent.from_env()
     action = vars(args).pop("action")
+    if action == "accept":
+        args.bid = json.load(sys.stdin)
     print(json.dumps(getattr(agent, action)(**vars(args)), indent=2))

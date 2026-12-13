@@ -10,6 +10,13 @@ with the custom `conclave-exact` adapter. This exercise covers the local
 client and gateway. A separately deployed facilitator, general interoperability,
 the Sealed Intent path and verified delivery remain outside this exercise.
 
+**Provider checkout (D-108).** The optional
+[provider directory](../../edge/agent/PROVIDERS.md) reads current Sigils,
+checks their inline public documents and relays encrypted quote packets.
+Only the buyer-selected provider quote enters the signed payment envelope
+for `/v1/checkout`. Settlement uses the same delegated bank send as the
+single-resource path. No pricing data is added to Sigil state.
+
 **Node contract.** The sections below describe the node interfaces for
 the separately maintained gateway envisioned by SPEC §9, PHASE2_DESIGN
 §2.3 and D-083. References to X-PAYMENT and X-PAYMENT-RESPONSE describe

@@ -22,7 +22,7 @@ args=$(jq -nc --arg p "$CONCLAVE_PAYER" --arg key "$key64" --arg sha "$sha" --ar
 run_tx carol wasm instantiate 1 "$args" --no-admin --label metered-reports --fees 1uclv --gas 1000000 >"$work/create.json"
 channel=$(conclaved query wasm list-contract-by-code 1 "${query[@]}" | jq -er '.contracts[0]')
 export CONCLAVE_CHANNEL="$channel"
-channel_flags=(--api-port "$API_PORT" --channel "$channel" --channel-code "$wasm")
+gateway_flags=(--api-port "$API_PORT" --channel "$channel" --channel-code "$wasm")
 # Validate the immutable instance and operator-selected code before the bank transfer.
 start_gateway 1100
 conclave-agent channel | jq -e --argjson n "$capacity" \

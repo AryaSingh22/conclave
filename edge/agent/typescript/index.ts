@@ -1,4 +1,5 @@
-import { createHash, createPrivateKey, sign, type KeyObject } from "node:crypto";
+import sodium from "libsodium-wrappers";
+import { createPublicKey, createHash, createPrivateKey, sign, type KeyObject } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 
@@ -32,6 +33,25 @@ function canonical(obj: unknown): string {
     if (!v || typeof v !== "object" || Array.isArray(v)) return v;
     return Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]]));
   });
+}
+
+function hex32(value: string) {
+  check(typeof value === "string" && /^[0-9a-f]{64}$/.test(value), "invalid identifier or key");
+  return value;
+}
+
+interface Provider {
+  kind: string; network: string; service: string; sigil: string; payTo: string;
+  signing: string; box: string;
+}
+
+interface Inquiry {
+  kind: string; network: string; asset: string; sigil: string; service: string; payTo: string;
+  payer: string; agent: string; requestId: string; replyKey: string; expiresAt: number;
+}
+
+export interface Bid extends Inquiry {
+  amount: number; fee: number; sha256: string; signature: string;
 }
 
 export interface Config {
@@ -147,16 +167,106 @@ export class Agent {
     return { channel, sequence, cumulative, report: JSON.parse(content.toString("utf8")) };
   }
 
+  async discover(service: string) {
+    check(typeof service === "string" && /^[a-z][a-z0-9.-]{0,47}$/.test(service), "invalid service");
+    const response = await this.#get("/v1/providers");
+    check(response.ok, "directory unavailable");
+    const directory: { providers: Provider[]; unavailable: string[] } = await response.json();
+    return { ...directory, providers: directory.providers.filter(p => p.service === service) };
+  }
+
+  #inquiry(p: Provider, requestId: string, replyKey: string, expiresAt: number) {
+    const { payer, key } = this.#config;
+    const agent = Buffer.from(createPublicKey(key).export({ format: "jwk" }).x!, "base64url").toString("hex");
+    check(address.test(p.payTo) && p.payTo !== payer && p.network === network &&
+      p.kind === "conclave-provider-v1", "unexpected provider");
+    return { kind: "conclave-inquiry-v1", network, asset: "uusdc", sigil: hex32(p.sigil),
+      service: p.service, payTo: p.payTo, payer, agent, requestId: identifier(requestId),
+      replyKey: hex32(replyKey), expiresAt: units(expiresAt) };
+  }
+
+  #verifyBid(provider: Provider, bid: Bid, request: Inquiry) {
+    const { signature, ...fields } = bid;
+    const expected = { ...request, kind: "conclave-quote-v1", amount: units(bid.amount),
+      fee, sha256: hex32(bid.sha256) };
+    units(bid.amount + fee);
+    check(isDeepStrictEqual(fields, expected) && typeof signature === "string" &&
+      sodium.crypto_sign_verify_detached(Buffer.from(signature, "base64"),
+        Buffer.from(canonical(fields)), Buffer.from(hex32(provider.signing), "hex")), "invalid provider quote");
+  }
+
+  async quotes(service: string, requestId: string, maxTotal: number) {
+    identifier(requestId);
+    const cap = Math.min(units(maxTotal), this.#config.maxTotal);
+    const { providers, unavailable } = await this.discover(service);
+    await sodium.ready;
+    const offers: Bid[] = [];
+    let overLimit = 0;
+    for (const provider of providers) {
+      const reply = sodium.crypto_box_keypair();
+      try {
+        const request = this.#inquiry(provider, requestId, Buffer.from(reply.publicKey).toString("hex"),
+          Math.floor(Date.now() / 1000) + 180);
+        const signature = sign(null, Buffer.from(canonical(request)), this.#config.key).toString("base64");
+        const plain = Buffer.from(canonical({ ...request, signature }).padEnd(1024));
+        check(plain.length === 1024, "invalid request size");
+        const packet = sodium.crypto_box_seal(plain, Buffer.from(hex32(provider.box), "hex"));
+        const response = await this.#get("/v1/providers/" + request.sigil + "/quote", {
+          "Quote-Request": Buffer.from(packet).toString("base64"),
+        });
+        check(response.ok, "provider unavailable");
+        const data = Buffer.from(response.headers.get("Quote-Response") ?? "", "base64");
+        check(data.length === 1072, "invalid reply size");
+        const raw = sodium.crypto_box_seal_open(data, reply.publicKey, reply.privateKey);
+        const bid: Bid = JSON.parse(Buffer.from(raw).toString("utf8"));
+        this.#verifyBid(provider, bid, request);
+        check(bid.expiresAt > Date.now() / 1000, "expired quote");
+        if (bid.amount + fee <= cap) offers.push(bid);
+        else overLimit++;
+      } catch {
+        unavailable.push(provider.sigil);
+      } finally {
+        sodium.memzero(reply.privateKey);
+      }
+    }
+    offers.sort((a, b) => a.amount - b.amount || a.sigil.localeCompare(b.sigil));
+    return { offers, unavailable, overLimit };
+  }
+
+  async accept(bid: Bid, maxTotal: number) {
+    const limit = Math.min(units(maxTotal), this.#config.maxTotal);
+    const { providers } = await this.discover(bid.service);
+    const provider = providers.find(p => p.sigil === bid.sigil);
+    check(provider, "provider unavailable");
+    await sodium.ready;
+    this.#verifyBid(provider, bid, this.#inquiry(provider, bid.requestId, bid.replyKey, bid.expiresAt));
+    const now = Math.floor(Date.now() / 1000);
+    check(bid.expiresAt <= now + 180, "future quote");
+    if (bid.expiresAt <= now) check((await this.receipt(bid.requestId)).transaction, "expired quote");
+    const path = "/v1/checkout";
+    const challenge = {
+      x402Version: 2, resource: { url: this.#url + path, mimeType: "application/json" },
+      accepts: [{ scheme: "conclave-exact", network, asset: "uusdc", amount: String(bid.amount),
+        payTo: bid.payTo, maxTimeoutSeconds: 60,
+        extra: { payer: bid.payer, fee: String(fee), sha256: bid.sha256, providerQuote: bid } }],
+    };
+    return this.#pay(bid.requestId, limit, challenge, path);
+  }
+
   async buy(requestId: string, maxTotal: number) {
     identifier(requestId);
     const limit = Math.min(units(maxTotal), this.#config.maxTotal);
-    const { x402Version, resource, accepts: [accepted] } = await this.quote();
+    return this.#pay(requestId, limit, await this.quote(), "/v1/report");
+  }
+
+  async #pay(requestId: string, limit: number, challenge: Awaited<ReturnType<Agent["quote"]>>, path: string) {
+    const { x402Version, resource, accepts: [accepted] } = challenge;
     check(Number(accepted.amount) + fee <= limit, "price plus fee exceeds limit");
     const expiresAt = Math.floor(Date.now() / 1000) + accepted.maxTimeoutSeconds;
     const body = { x402Version, resource, accepted, payload: { requestId, expiresAt } };
     const signature = sign(null, Buffer.from(canonical(body)), this.#config.key).toString("base64");
     const payment = { ...body, payload: { ...body.payload, signature } };
-    const submit = () => this.#get("/v1/report", {
+    const submit = () => this.#get(path, {
       "PAYMENT-SIGNATURE": Buffer.from(canonical(payment)).toString("base64"),
     });
     let response = await submit();
@@ -170,7 +280,8 @@ export class Agent {
     check(receipt.success === true && receipt.network === network &&
       receipt.amount === accepted.amount && receipt.payer === this.#config.payer &&
       typeof receipt.transaction === "string" && /^[A-F0-9]{64}$/.test(receipt.transaction) &&
-      receipt.extra.requestId === requestId && receipt.extra.payTo === this.#config.payee &&
+      receipt.extra.requestId === requestId && receipt.extra.payTo === accepted.payTo &&
+      isDeepStrictEqual(receipt.extra.providerQuote, (accepted.extra as { providerQuote?: Bid }).providerQuote) &&
       receipt.extra.fee === String(fee) && receipt.extra.sha256 === accepted.extra.sha256 &&
       createHash("sha256").update(content).digest("hex") === accepted.extra.sha256,
       "invalid receipt or report");

@@ -44,4 +44,21 @@ def main():
         """Authorize cumulative usage in uusdc. Start at 1, increment by one per report, repeat the same sequence on retry."""
         return agent.use(channel, sequence, max_total)
 
+    @server.tool()
+    def discover_providers(service: str) -> dict[str, Any]:
+        """List approved providers of an exact service without requesting prices."""
+        return agent.discover(service)
+
+    @server.tool()
+    def request_quotes(
+        service: str, request_id: str, max_total: StrictInt
+    ) -> dict[str, Any]:
+        """Compare private offers under the fee-inclusive budget. No payment. Keep the chosen signed offer intact."""
+        return agent.quotes(service, request_id, max_total)
+
+    @server.tool()
+    def accept_quote(offer: dict[str, Any], max_total: StrictInt) -> dict[str, Any]:
+        """Pay exactly one signed offer. Retry with the same offer and request ID after an interruption."""
+        return agent.accept(offer, max_total)
+
     server.run(transport="stdio")

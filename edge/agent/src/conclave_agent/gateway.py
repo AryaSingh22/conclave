@@ -19,6 +19,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from .chain import Devnet
+from .directory import Directory
 from .meter import PATH, Meter, seal
 from .protocol import (
     FEE,
@@ -26,6 +27,7 @@ from .protocol import (
     RESOURCE,
     Denied,
     canonical,
+    decode,
     digest,
     encode,
     identifier,
@@ -34,6 +36,7 @@ from .protocol import (
     units,
     verify,
 )
+from .quotes import CHECKOUT, PROVIDERS, fresh, payment, validate
 
 
 def approve(path, request_id, total, payee):
@@ -56,7 +59,7 @@ class Gateway:
         self.host = f"127.0.0.1:{port}"
         self.price, self.payee = price, payee
         self.auto_limit = units(auto_limit)
-        self.binding = digest(canonical(self.quote) + key.public_bytes_raw())
+        self.port = port
         self.lock = threading.Lock()
         with closing(self.connect()) as db, db:
             db.execute("""CREATE TABLE IF NOT EXISTS purchases (
@@ -101,31 +104,58 @@ class Gateway:
             )
         with self.lock, closing(self.connect()) as db:
             request_id, expires = verify(self.key, self.quote, header)
-            return self.purchase(db, request_id, expires)
+            return self.purchase(db, request_id, expires, self.quote, self.report)
 
-    def purchase(self, db, request_id, expires):
-        total = self.price + FEE
+    def checkout(self, request):
+        header = request.headers.get("payment-signature")
+        try:
+            selected = decode(header)["accepted"]["extra"]["providerQuote"]
+            require(isinstance(selected, dict), "invalid offer")
+            provider, report = request.app.state.directory.resolve(selected["sigil"])
+            fields = validate(
+                provider, selected, self.chain.payer, self.key.public_bytes_raw().hex()
+            )
+            require(fields["sha256"] == digest(report), "report changed")
+            challenge = payment(self.port, selected)
+        except (KeyError, TypeError, ValueError, RecursionError) as exc:
+            raise Denied("invalid provider offer") from exc
+        with self.lock, closing(self.connect()) as db:
+            request_id, expires = verify(self.key, challenge, header)
+            require(fields["requestId"] == request_id, "order mismatch")
+            return self.purchase(
+                db, request_id, min(expires, fields["expiresAt"]), challenge, report
+            )
+
+    def purchase(self, db, request_id, expires, challenge, report):
+        # The selected offer is request-local. Direct checkout and other
+        # concurrent orders must never observe another provider's terms.
+        binding = digest(canonical(challenge) + self.key.public_bytes_raw())
+        terms = challenge["accepts"][0]
+        price, payee = int(terms["amount"]), terms["payTo"]
+        total = price + FEE
         with db:
             # Serialize claims across processes. No network submission inside this transaction.
             db.execute("BEGIN IMMEDIATE")
             db.execute(
                 """INSERT OR IGNORE INTO purchases(id,binding,total,payee,status)
                            VALUES (?,?,?,?,'approval_required')""",
-                (request_id, self.binding, total, self.payee),
+                (request_id, binding, total, payee),
             )
             row = db.execute(
                 "SELECT * FROM purchases WHERE id=?", (request_id,)
             ).fetchone()
             require(
-                row["binding"] == self.binding,
+                row["binding"] == binding,
                 "request ID already bound to other terms",
             )
             if row["status"] == "settled":
-                return self.deliver(json.loads(row["receipt"]))
+                return self.deliver(report, json.loads(row["receipt"]))
             if row["status"] == "failed":
                 return JSONResponse({"status": "failed"}, 409)
             txhash = row["txhash"]
             if not txhash:
+                if "providerQuote" in terms["extra"]:
+                    fresh(terms["extra"]["providerQuote"]["expiresAt"])
                 if (
                     total > self.auto_limit
                     and (row["approved_until"] or 0) <= time.time()
@@ -138,9 +168,9 @@ class Gateway:
                     total <= budget["availableTotal"], "insufficient delegated budget"
                 )
                 txhash, raw = self.chain.prepare(
-                    self.payee,
-                    self.price,
-                    "conclave:" + digest((self.binding + request_id).encode()),
+                    payee,
+                    price,
+                    "conclave:" + digest((binding + request_id).encode()),
                     budget["height"],
                 )
                 deadline = (
@@ -172,11 +202,11 @@ class Gateway:
                 "network": NETWORK,
                 "transaction": txhash,
                 "payer": self.chain.payer,
-                "amount": str(self.price),
+                "amount": str(price),
                 "extra": {
-                    **self.quote["accepts"][0]["extra"],
+                    **terms["extra"],
                     "height": str(height),
-                    "payTo": self.payee,
+                    "payTo": payee,
                     "requestId": request_id,
                 },
             }
@@ -184,16 +214,17 @@ class Gateway:
                 "UPDATE purchases SET status='settled',receipt=? WHERE id=?",
                 (json.dumps(receipt), request_id),
             )
-        return self.deliver(receipt)
+        return self.deliver(report, receipt)
 
-    def deliver(self, receipt):
+    @staticmethod
+    def deliver(report, receipt):
         return Response(
-            self.report,
+            report,
             media_type="application/json",
             headers={"PAYMENT-RESPONSE": encode(receipt)},
         )
 
-    def app(self, meter=None):
+    def app(self, meter=None, directory=None):
         app = Starlette(
             routes=[
                 Route(RESOURCE, self.resource, methods=["GET"]),
@@ -202,6 +233,17 @@ class Gateway:
             ]
         )
 
+        if directory is not None:
+            app.state.directory = directory
+            app.router.routes.extend(
+                [
+                    Route(PROVIDERS, directory.discover, methods=["GET"]),
+                    Route(
+                        PROVIDERS + "/{sigil}/quote", directory.relay, methods=["GET"]
+                    ),
+                    Route(CHECKOUT, self.checkout, methods=["GET"]),
+                ]
+            )
         if meter is not None:
             app.router.routes.append(Route(PATH, meter.handle, methods=["GET"]))
 
@@ -257,6 +299,7 @@ def main():
     serve.add_argument("--auto-limit", type=int, required=True)
     serve.add_argument("--report", type=Path, required=True)
     serve.add_argument("--api-port", type=int)
+    serve.add_argument("--providers", type=Path)
     serve.add_argument("--channel")
     serve.add_argument("--channel-code", type=Path)
     args = parser.parse_args()
@@ -286,8 +329,9 @@ def main():
         meter = Meter(
             gateway, args.channel, digest(args.channel_code.read_bytes()), args.api_port
         )
+    directory = Directory(args.providers, args.api_port) if args.providers else None
     uvicorn.run(
-        gateway.app(meter),
+        gateway.app(meter, directory),
         host="127.0.0.1",
         port=args.port,
         proxy_headers=False,
