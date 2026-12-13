@@ -86,9 +86,8 @@ func terminalOutcome(o receipttypes.ConditionOutcome) bool {
 // A MISSING INDEX IS A NO-OP, NOT AN ERROR, AND THAT IS SAFETY-CRITICAL. Escrow
 // resolution runs in EndBlock (the timeout sweep), where a returned error
 // propagates and halts the chain — so this path may never fail on absent data.
-// It is also CORRECT rather than merely safe: x/session's genesis proto carries
-// no receipts at all, so an escrow restored from a genesis import has no
-// receipt to update and nothing is being skipped.
+// Legacy exports omitted receipts entirely. New exports carry the escrow
+// association and rebuild this index at InitGenesis (D-101).
 //
 // implements SPEC §6.6 condition_outcome (the escrow-resolution half; D-100).
 func (k Keeper) SetReceiptOutcomeForEscrow(ctx sdk.Context, escrowID string, state escrowtypes.EscrowState) error {

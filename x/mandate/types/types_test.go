@@ -111,6 +111,8 @@ func TestGenesisValidate(t *testing.T) {
 	gs := DefaultGenesis()
 	gs.Mandates = []Mandate{mandate(func(*Mandate) {})}
 	require.NoError(t, gs.Validate())
+	gs.Mandates[0].AllowedMsgTypes = []string{"/unknown.module.MsgMove"}
+	require.ErrorIs(t, gs.Validate(), ErrMsgNotPermitted)
 
 	// duplicate mandate id
 	gs.Mandates = []Mandate{mandate(func(*Mandate) {}), mandate(func(*Mandate) {})}

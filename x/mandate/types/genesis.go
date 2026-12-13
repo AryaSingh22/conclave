@@ -52,6 +52,9 @@ func (gs GenesisState) Validate() error {
 			if forbidden[url] {
 				return errorsmod.Wrapf(ErrPrivilegeEscalation, "mandate %s allows %s", m.Id, url)
 			}
+			if !HasSpendRule(url) {
+				return errorsmod.Wrapf(ErrMsgNotPermitted, "mandate %s has no spend rule for %s", m.Id, url)
+			}
 		}
 		if err := m.SpendCeilingPerTx.Validate(); err != nil {
 			return errorsmod.Wrapf(ErrInvalidTerms, "mandate %s spend_ceiling_per_tx: %s", m.Id, err)

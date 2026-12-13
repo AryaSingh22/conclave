@@ -47,6 +47,9 @@ func (k Keeper) InitGenesis(ctx sdk.Context, gs types.GenesisState) {
 			panic(err)
 		}
 	}
+	if err := k.restoreReceipts(ctx, gs.Receipts); err != nil {
+		panic(err)
+	}
 }
 
 // ExportGenesis exports the x/session store to genesis state.
@@ -82,6 +85,10 @@ func (k Keeper) ExportGenesis(ctx sdk.Context) *types.GenesisState {
 		gs.TwapRecords = append(gs.TwapRecords, rec)
 		return false
 	}); err != nil {
+		panic(err)
+	}
+	gs.Receipts, err = k.exportReceipts(ctx)
+	if err != nil {
 		panic(err)
 	}
 	return gs

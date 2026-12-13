@@ -1,5 +1,5 @@
-# Conclave 
- 
+# Conclave
+
 Conclave is a Layer-1 blockchain whose transaction layer is a consensus-native
 sealed-bid exchange for autonomous agents — agents submit Sealed Intents under
 Mandates, Sessions convene behind the Veil, and the conclave Concludes
@@ -9,28 +9,38 @@ atomically.
 (Conclave Architecture & Build Specification v1.0).** If code and spec
 conflict, the spec wins.
 
-## Stack
+## Development status
 
-- Go ≥ 1.22, Cosmos SDK v0.50.x (depinject wiring), CometBFT v0.38.x, ibc-go v8
-- Chain ID (dev): `conclave-dev-1` · bech32 prefix: `conc` · base denom: `uclv` (10^6 uclv = 1 CLV)
+Conclave is a development network. The [release checklist](docs/READINESS.md)
+lists the verified work and the remaining steps before a public testnet.
+See [Phase 3](docs/PHASE3_PLAN.md) for the dependency order and
+[decisions](docs/DECISIONS.md) for the protocol rationale.
 
-## Quickstart (WSL2 Ubuntu / Linux)
+The working tree uses Go 1.26.5, Cosmos SDK v0.53.9, CometBFT v0.38.27,
+ibc-go v10.7.0, wasmd v0.60.11 and Block SDK v2.1.5. The SDK family migration
+is in progress. Check `go.mod` for the exact build inputs.
+
+## Quickstart on Linux or WSL2
+
+Use the Git checkout in Linux. The Windows browsing mirror is overwritten
+when refreshed. Install Go, a C compiler for Wasm, Make, Bash and Python 3.
+Add `$(go env GOPATH)/bin` to `PATH`.
 
 ```bash
-make install          # builds conclaved into $GOPATH/bin
-./scripts/localnet.sh # init + start single-node devnet with funded test accounts
+make build                   # build/conclaved
+make lint test guards         # local checks used by CI
+make inventory-rederive       # requires full Git history
+make sim-determinism          # two independent five-seed runs
 ```
 
-Development workflow:
-
-```bash
-make lint test        # required green before any task is considered done (SPEC §13)
-```
+For a fresh development network, review `scripts/localnet.sh` before running
+`make install localnet`. The dev chain ID is `conclave-dev-1`, the address
+prefix is `conc`, and 1 CLV equals 1,000,000 uclv.
 
 ## Repository layout
 
-See SPEC §4. Modules land in SPEC §10 task order: `x/sigil` → `x/mandate` →
-`x/veil` → `x/session` → `x/escrow` (protos only in Phase 0) → `x/receipt`.
-
-All stubbed functionality is marked `// CONCLAVE-TODO(phase-N)` and is
-greppable.
+The application and consensus integration tests live in `app/`. Protocol
+modules under `x/` implement Sigils, Mandates, the Veil, Sessions, Escrow,
+Receipts and epoch keys. The reference solver lives in `solver/`, the
+threshold and proof libraries in `crypto/`, and the CLI programs in `cmd/`.
+For a demonstration see [the end-to-end walkthrough](docs/EXIT_DEMO.md).

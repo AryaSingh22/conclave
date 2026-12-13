@@ -54,7 +54,7 @@ Every gateway-submitted transaction passes, in order:
    in CheckTx AND DeliverTx). For a mandate-bound signer: TypeURL allowlist
    (deny-by-default, nested msgs unwrapped recursively — wrapping cannot
    widen a mandate), per-tx spend ceiling bound to
-   `spend_commitment + bond` (D-065 — the ante never reads give legs),
+   `spend_commitment + bond + fee` for the delegated payer (D-105),
    rolling-window ceiling with **optimistic charge** (the stolen-key
    parallel-tx bound), expiry height, and revocation. The
    privilege-escalation guard forbids allowlisting
@@ -141,14 +141,20 @@ settle (the match rolls, then expires; bonds refund). The gateway's
 custody exposure is therefore bounded to its gas + bond float even though
 it authors the intent.
 
-### 1.3 What the node does NOT bound (gateway-repo obligations)
+### 1.3 Gateway budget and off-chain obligations
 
-- **Gas/fee spend is not window-ceilinged.** The mandate ceilings bound
-  *msg spend intent* (`spend_commitment + bond`), not fees. The fee-payer's
-  loss bound is its balance. Consequence: a `fee_sponsor` (see §4) is
-  exposed to fee drain by a compromised grantee up to the sponsor balance —
-  the sponsor model is for principals who accept that; the default gateway
-  posture is paying fees from its own hot wallet float.
+- A delegated payer must budget the transaction fee in its original denom
+  under both ceilings. The fee remains spent after cancellation. Only the
+  signing sigil controller can sponsor abstracted fees. Third-party sponsor
+  addresses are rejected, including when a legacy mandate tries to pay.
+- A delegated intent must be the only message and signed by its sender.
+  Reserve the quoted maximum plus the bond, then add fees to the budget.
+  On settlement the full quoted maximum consumes window capacity, including
+  partial fills. Expiry or cancellation releases only the reservation.
+- When **offering** services, declare the quantity in `svc/<schema>`.
+  Count each offered data grant as one `data/grant`. Include these units
+  in both mandate ceilings. Receiving data or services requires no such
+  allowance. The envelope, including these quantities, is public.
 - **Payment-before-submission ordering.** The node cannot know whether the
   gateway collected the x402 `X-PAYMENT` before fronting bond+gas. Collect
   first, submit second; reconciliation of collected uusdc vs fronted
@@ -284,8 +290,8 @@ payer pay gas **directly in a listed fee denom** (the mandate's
 pool (no mint/burn). The contract:
 
 - Abstraction applies iff the fee is a **single coin** of a listed non-native
-  denom and the payer's mandate is live. The converted amount is deducted
-  from **`fee_sponsor` if set, else the grantee** (§1.3 caveat), and the
+  denom and the payer's mandate is live. The listed fee is deducted
+  from **the controller if sponsoring, otherwise the grantee** (§1.3), and the
   pool pays the fee collector in uclv.
 - **Conversion rate**: the session TWAP (`conclave.session.v1.Query/Twap`,
   D-082) when the pair is warm; otherwise the deterministic fixed

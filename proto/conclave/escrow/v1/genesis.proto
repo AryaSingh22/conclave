@@ -10,4 +10,11 @@ option go_package = "github.com/AryaSingh22/conclave/x/escrow/types";
 // GenesisState defines the x/escrow genesis state (logic Phase 2).
 message GenesisState {
   repeated Escrow escrows = 1 [(gogoproto.nullable) = false, (amino.dont_omitempty) = true];
+  repeated OptimisticCommitment commitments = 2 [(gogoproto.nullable) = false, (amino.dont_omitempty) = true];
+}
+
+// OptimisticCommitment preserves the seller's reveal check across restarts.
+message OptimisticCommitment {
+  string escrow_id = 1;
+  bytes content_hash = 2;
 }

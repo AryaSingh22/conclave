@@ -13,7 +13,7 @@ import (
 
 	cryptotypes "github.com/cosmos/cosmos-sdk/crypto/types"
 
-	commitmenttypes "github.com/cosmos/ibc-go/v8/modules/core/23-commitment/types"
+	commitmenttypes "github.com/cosmos/ibc-go/v10/modules/core/23-commitment/types"
 
 	"github.com/AryaSingh22/conclave/app"
 	"github.com/AryaSingh22/conclave/fillback"
@@ -153,7 +153,7 @@ func t29Verify(resp *receipttypes.QueryReceiptProofResponse, root []byte, storeK
 	return merkle.VerifyMembership(
 		commitmenttypes.GetSDKSpecs(),
 		commitmenttypes.NewMerkleRoot(root),
-		commitmenttypes.NewMerklePath(sessiontypes.StoreKey, string(storeKey)),
+		commitmenttypes.NewMerklePath([]byte(sessiontypes.StoreKey), storeKey),
 		value,
 	)
 }

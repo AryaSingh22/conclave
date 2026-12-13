@@ -30,6 +30,11 @@ install:
 build:
 	go build $(BUILD_FLAGS) -o build/conclaved ./cmd/conclaved
 
+.PHONY: package-linux
+package-linux: build
+	go build $(BUILD_FLAGS) -o build/conclave-demo ./cmd/conclave-demo
+	bash scripts/package_linux.sh
+
 test:
 	go test -count=1 ./...
 
@@ -56,6 +61,8 @@ lint: lint-tools
 # It is SEPARATE from `lint` because the linter has measured positional blind
 # spots — see the header of .golangci.yml and D-099. Part of CI on every push.
 guards:
+	python3 -B scripts/test_marker_owners.py
+	python3 scripts/marker_owners.py
 	bash scripts/determinism_guards.sh
 
 # inventory-rederive is PHASE3_PLAN §3.1.2's standing obligation as an artifact

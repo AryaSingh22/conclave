@@ -7222,3 +7222,213 @@ JUSTIFIED rather than confessed.
 evidence reading PENDING/DISPUTED/REFUNDED refused by name. §6b was NOT re-run
 (two chains + a live relayer); stated as a limit in EXIT_DEMO and in
 `scripts/exit_demo_ibc.sh` rather than inherited from §6a's green.
+
+## D-101 — Preserve settlement state across genesis (2.19)
+
+A receipt has one authoritative writer, x/session. The read-only x/receipt
+module remains unchanged. Importing the Receipt type into session/types would
+create a cycle through PricePoint. Session genesis field 6 therefore stores
+the original protobuf value alongside the conditioned escrow ID. The keeper
+decodes and checks receipt identity, sigil, terms hash and outcome.
+The app initializes escrow before session to check the linked session,
+participant and lifecycle state. Export scans the by-ID store in key order,
+joining escrow links by receipt ID. The map never determines write order.
+
+Restore rebuilds 0x07 and 0x08 from the same bytes and 0x0C only for conditioned
+settlements. Escrow genesis field 2 carries OPTIMISTIC commitments in escrow
+order. A terminal legacy escrow can never reveal again and may lack its
+commitment. An active or disputed one requires it. Bank genesis owns balances
+so restore never charges payment or bond again. A restart creates a new proof
+history. Re-query proofs against the new chain's committed root.
+
+The app tests restart with a fresh database, reject an incorrect preimage,
+resolve with the original dataset, and verify ICS-23 proofs for both parties.
+An unconditional round trip and invalid archive cases cover separate branches.
+
+## D-102 — Make development checks independent of prose and Go statement position
+
+The 2.9 inventory failed on two historical references and 21 uncited commits.
+The ledger now links those commits to their tasks or workflow changes (3.16).
+Only an explicit ownership phrase or a re-pointing destination supplies an
+owner. Plain and bold ledger rows override Phase 3 headings. An unknown,
+missing, ambiguous or closed owner fails validation (F-18). The history check
+still requires a full checkout. The ownership check runs in CI via make guards.
+
+The 3.15 guard parses the same Go files as G1/G2 and checks identifiers,
+literals and clock references, including aliased imports and function values.
+A decimal literal in the off-chain DKG transport sets client gas adjustment.
+That file is exempt from the literal check only. This is a syntactic check.
+It cannot infer floating-point results returned by arbitrary dependencies.
+The earlier text checks stay enabled as a backstop.
+
+The in-progress 3.3b migration keeps the seeded simulation timestamp and
+auth pre-blocker wiring already present in the working tree. Go test caching
+is explicitly disabled for each independent simulation pass. Remaining
+dependency changes and their separate evidence are tracked in READINESS.md.
+
+## D-103 — Run each simulation seed in its own process
+
+On the 3.5 GiB WSL instance, the single-process vector lost a pass during
+seed 7. A second attempt reached the same seed with almost all swap in use
+and was stopped. Compiling the app test binary once and launching it for each
+seed bounds the lifetime of the in-memory stores. The default gate runs five
+seeds twice in independent processes. Each process also compares two complete
+120-block simulations, for 20 simulations in total. The previous aggregate
+mode remains available with `CONCLAVE_SIM_ISOLATE_SEEDS=0` for checking
+cross-seed interactions. The default gate checks reproducibility per seed.
+
+Both passes returned the following hashes. All differ from D-098. Treat this
+table as a measurement of the intermediate 3.3b tree, pending the SDK-family
+review. The timestamp regression test checks only the seeded timestamp.
+
+| Seed | App hash |
+| --- | --- |
+| 1 | `A910590AF03C1B352B32C2835B38088851BA1D5C425CE4D5C7752866951A41ED` |
+| 2 | `6BE587CECCAF143ED23CC984420EB995EE2A9727C2502AD8C67885879B7A7041` |
+| 7 | `DA999E11EFB89F66B2A1C1F63629FC6E3AAB202E07BA7F1967583C1CD89C3D56` |
+| 12 | `82B9AB9966DA3871C892F707AA87BE641AB86B1F4A3D928C2AAAE091AD61D4FD` |
+| 42 | `076FC59BBCC25AB50F6F6A02EBD56815B9FEF404F32AAFDA822435925A243994` |
+
+The isolated control uses the original SDK upgrade on top of commit
+`90a1b5d`. It restores the pre-change module sources and initialization order
+and keeps the original SDK dependencies, auth pre-blocker and seeded clock.
+Each of the five control seeds reproduced the corresponding hash above.
+The difference from D-098 therefore predates the receipt changes. This
+comparison isolates the restart work. It does not attribute the older
+difference to a specific dependency or establish live upgrade compatibility.
+
+## D-104 — IBC v10, Wasm and unordered transaction compatibility
+
+**2026-12-13 · Task 3.3b · SPEC §§3, 6.7 and 11.6 · Local candidate**
+
+Keep the existing Cosmos SDK 0.53 and CometBFT 0.38 lines for this
+rehearsal. The [wasmd release](https://github.com/CosmWasm/wasmd/releases/tag/v0.60.11)
+and its module file select SDK v0.53.9, CometBFT v0.38.27 and wasmvm/v2
+v2.3.7. Use [ibc-go v10.7.0](https://github.com/lfdt-ibc/ibc-go/releases/tag/v10.7.0)
+on that graph. The earlier control used SDK v0.53.8, CometBFT v0.38.25,
+ibc-go v8.8.0, wasmd v0.54.9 and wasmvm/v2 v2.2.8. Wasmd imports the IBC
+interfaces directly, so the IBC and Wasm adapter changes form a single
+buildable step. Keep the higher SDK/Comet family and a wasmvm major change
+out of this comparison. This decision does not assert a support lifetime.
+
+- Mount IBC and transfer stores, register Tendermint and Solo Machine
+  light clients explicitly and seal the classic transfer and Wasm routes.
+  There is no v2 application route. The two-chain test relays a voucher,
+  verifies the structured hop, source escrow and voucher balance, and
+  exercises Mandate accounting and fee conversion. Proof paths retain the
+  store and binary key as separate byte slices. The retired capability
+  module is absent from new genesis. Existing databases need a migration.
+- Retain Block SDK v2.1.5 and the §6.7 verifier for now. The SDK's native
+  unordered mode requires sequence zero and records signer and deadline.
+  Conclave accepts arbitrary signed sequences and deduplicates by transaction
+  hash. Its conformance test accepts 50 distinct requests sharing a deadline.
+  The lane adapter and ante handler now reject the SDK flag including the
+  mixed form. The new test checks both errors and a subsequent ordered
+  transfer. Native adoption requires a coordinated wallet and protocol change.
+- Keep kyber v1.3.1, kyber-bls12381 v0.3.1, gnark v0.13.0 and gnark-crypto
+  v0.18.1 pinned. The Go floor that originally motivated those pins changed
+  in D-099. This run tests behavior on the new graph. It does not qualify a
+  new cryptographic implementation or replace an independent circuit review.
+- The Linux packaging step checks the binaries' selected wasmvm version,
+  copies the corresponding runtime and notices, sets the ELF search path
+  to the executable directory, checks resolution without LD_LIBRARY_PATH
+  and writes a SHA-256 manifest. The rehearsal used Linux x86-64. No arm64
+  host, older libc or external relayer was tested.
+
+### D-104 local evidence
+
+All 18 tested packages passed, including the lane proposal round trip, lane
+space limits, the unordered suite, the IBC voucher, CVM bindings, the proof
+circuit and receipt restart tests. The kyber lowest-index selection probe
+passed 50 repeats. Go vet, lint, module tidiness, guards and inventory passed.
+
+The four local validators agreed at heights 54 and 64 in the initial run,
+then 53 and 65 using the relocatable binaries. The final local run of the
+manual CI commands rebuilt the Linux package and verified all checksums.
+The four validators agreed at heights 55 and 68. Each run reached active
+epoch 1, used a three-of-four key and cleared an encrypted swap. Zero
+shares and a single validator's share both failed to open the test payload.
+The comparison script also rejected synthetic missing, failed and
+inconsistent responses and refused to overwrite a populated directory.
+
+The two independent simulation passes agreed on every seed, including
+the two 120-block runs inside each process. The table records measurements
+for this candidate only.
+
+| Seed | App hash |
+| --- | --- |
+| 1 | `3ED78162A3558614CF4E7C743994DE60936B0C5F26DBEB00F22D5C7E55BBD1CB` |
+| 2 | `1FFE7A8DB0D4D83C77CAC70DADD51EBAE80B41A1E306EA47BDF995158A891A46` |
+| 7 | `27FC1DB976F5BE832B382CDD02D0893F1588874CA8CB75D40BC18E0D3287BEC0` |
+| 12 | `B082E5282AE2350DE0DCC042D2D846351D1ADD9BFCC96FD027B42F54A2D86D69` |
+| 42 | `5560DBC88FE6301C896245B65A2671604A9B2FA4933646C690DF29BAF9FA46EF` |
+
+All five values differ from D-103. Removing the capability store changes
+the set of roots committed by the multistore. The module implementations
+and initialization also changed. The combined run cannot isolate those
+effects. Keep D-098 and D-103 as controls until the changes have been
+attributed and reviewed. These numbers do not authorize a live upgrade.
+
+## D-105 — Budgeting delegated purchases on the migrated SDK
+
+**2026-12-13 · Agent payments Phase 1 · Protocol 3.4 · SPEC §§6.2–6.4**
+
+**Decision.** Start from D-104's tested SDK family on a fresh development
+network. Keep the current lane adapter and §6.7 wire format. Keep the
+existing cryptographic pins and development verification key. External
+review and production release approval remain separate obligations.
+
+**Delegation.** A positive list covers bank sends and multisends, ICS-20
+transfers, submit and cancel, authz execution and governance proposals.
+Value IBC debits in the token's denom and include proposal deposits along
+with recursively checked children. Reject all other delegated types on
+issue, amend, genesis validation and execution. Require standalone,
+owner-signed delegated submits so a failed sibling cannot leave a
+reservation without an intent. Root keys remain outside this policy.
+
+**Fees.** Count the declared fee against the delegated payer once, in the
+original denom, before conversion. Sponsorship shifts the source of funds
+but consumes the same limit. Only the authorizing controller may be named
+as sponsor. Resolve the controller again before each sponsored debit.
+Ordinary SDK fee grants remain subject to the SDK's own allowance rules.
+
+**Valuation.** Count each offered grant as one `data/grant` and each
+service unit in `svc/<schema>`. Sum repeated offers. Fail closed for
+malformed or unsupported delegated quantities, including arithmetic
+overflow at reveal. Coin quantities retain their original denoms.
+A controller can now authorize a specific number of units even before
+a price exists. A manipulated market price cannot increase this quantity.
+There is no automatic dollar conversion or appraisal of a grant. The
+public reservation can reveal service category and size. Unbound owners
+keep their previous coin-only commitment rules.
+
+**Settlement.** A successful conclusion used to release the entire
+commitment. A second purchase could then reuse the same period budget.
+Within the settlement cache, move the reserved maximum, less the returned
+bond, to period spend and remove the reservation. This conservatively
+charges even a partial fill at its authorized maximum. It can leave less
+available headroom than actual payments would suggest. Expiry and
+cancellation still release the reservation. A failed reveal retains the
+D-040 charge. Recheck the bound on conclusion for offers adopted after
+reveal. The generic fee, bond and settlement counters use existing fields.
+
+**Compatibility.** Do not deploy over an existing node database. Inspect
+legacy allowlists, sponsor permissions and unfilled offers before any
+state migration. Unsupported grants require replacement, and old service
+offers may lack required commitments. The work does not migrate old
+active state, change historical receipts, or add an external payment SDK.
+
+### D-105 verification
+
+All 20 Go packages with tests passed. Lint, vet, module tidiness, guards
+and inventory passed. The two independent passes over seeds 1, 2, 7, 12
+and 42 reproduced D-104 exactly, including the two 120-block simulations
+per seed in each pass. The general simulation does not exercise every
+payment case. TestDelegatedOfferBudget covers aggregate grant and service
+commitments, malformed units, conservative settlement, repeated conclusion
+and budget renewal. TestX402SurfaceConformance checks that cancellation
+does not refund paid gas. TestIBCWindowAndFees and the wrapper tests
+cover combined debits. The Linux package passed its checksums and the
+four-node development network reached epoch 1. An encrypted swap cleared,
+a single validator could not decrypt the test payload, and all four nodes
+agreed at heights 54 and 67. These are local results.

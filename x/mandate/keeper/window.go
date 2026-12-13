@@ -44,17 +44,7 @@ func (k Keeper) ChargeWindow(ctx sdk.Context, m types.Mandate, commit, settled s
 
 	// step 5: per-period reset of the SETTLED-spend counter only. The lifetime
 	// outstanding_commitment is deliberately untouched here (D-059).
-	height := uint64(ctx.BlockHeight())
-	if height >= m.WindowStartHeight+m.WindowBlocks {
-		m.WindowSpent = sdk.NewCoins()
-		m.WindowStartHeight = height
-		ctx.EventManager().EmitEvent(sdk.NewEvent(
-			types.EventTypeMandateWindowReset,
-			sdk.NewAttribute(types.AttributeKeyMandateID, m.Id),
-			sdk.NewAttribute(types.AttributeKeyGrantee, m.GranteeAddr),
-			sdk.NewAttribute(types.AttributeKeyWindowStart, strconv.FormatUint(height, 10)),
-		))
-	}
+	k.rollWindow(ctx, &m)
 
 	// step 5: the window ceiling bounds TOTAL live exposure at any instant —
 	// outstanding intent commitments plus settled spend this period — so a
@@ -70,6 +60,51 @@ func (k Keeper) ChargeWindow(ctx sdk.Context, m types.Mandate, commit, settled s
 	}
 	m.OutstandingCommitment = newCommit
 	m.WindowSpent = newSpent
+	return k.SetMandate(ctx, m)
+}
+
+func (k Keeper) rollWindow(ctx sdk.Context, m *types.Mandate) {
+	height := uint64(ctx.BlockHeight())
+	if height >= m.WindowStartHeight && height-m.WindowStartHeight >= m.WindowBlocks {
+		m.WindowSpent = sdk.NewCoins()
+		m.WindowStartHeight = height
+		ctx.EventManager().EmitEvent(sdk.NewEvent(
+			types.EventTypeMandateWindowReset,
+			sdk.NewAttribute(types.AttributeKeyMandateID, m.Id),
+			sdk.NewAttribute(types.AttributeKeyGrantee, m.GranteeAddr),
+			sdk.NewAttribute(types.AttributeKeyWindowStart, strconv.FormatUint(height, 10)),
+		))
+	}
+}
+
+// HasMandate includes expired and revoked keys with in-flight commitments.
+func (k Keeper) HasMandate(ctx sdk.Context, chamberID uint32, owner sdk.AccAddress) (bool, error) {
+	_, found, err := k.ActiveMandateByGrantee(ctx, chamberID, owner)
+	return found, err
+}
+
+// SettleIntent converts a reservation into period spend in the settlement
+// cache. Consume the full authorized maximum even for partial fills (D-105).
+// The returned bond is released. This never increases total exposure and
+// remains valid after the controller has lowered a ceiling.
+func (k Keeper) SettleIntent(ctx sdk.Context, chamberID uint32, owner sdk.AccAddress, reserved sdk.Coins, bond sdk.Coin) error {
+	m, found, err := k.ActiveMandateByGrantee(ctx, chamberID, owner)
+	if err != nil || !found {
+		return err
+	}
+	if !reserved.IsAllLTE(m.OutstandingCommitment) {
+		return errorsmod.Wrap(types.ErrMandateExceeded, "intent reservation missing")
+	}
+	spend := reserved
+	if bond.IsPositive() {
+		if !sdk.NewCoins(bond).IsAllLTE(reserved) {
+			return errorsmod.Wrap(types.ErrMandateExceeded, "bond missing from reservation")
+		}
+		spend = reserved.Sub(bond)
+	}
+	k.rollWindow(ctx, &m)
+	m.OutstandingCommitment = m.OutstandingCommitment.Sub(reserved...)
+	m.WindowSpent = m.WindowSpent.Add(spend...)
 	return k.SetMandate(ctx, m)
 }
 
@@ -152,7 +187,15 @@ func (k Keeper) ExecuteFeeAbstraction(ctx sdk.Context, m types.Mandate, fee sdk.
 
 	payer := sdk.MustAccAddressFromBech32(m.GranteeAddr)
 	if m.FeeSponsor != "" {
-		payer = sdk.MustAccAddressFromBech32(m.FeeSponsor)
+		// Recheck on debit, including imported terms and controller rotations.
+		controller, err := k.sigilKeeper.ControllerAddress(ctx, m.ChamberId, m.SigilId)
+		if err != nil {
+			return err
+		}
+		if err := validateSponsor(controller, m.FeeSponsor); err != nil {
+			return err
+		}
+		payer = controller
 	}
 
 	if err := k.bankKeeper.SendCoinsFromAccountToModule(ctx, payer, types.ModuleName, fee); err != nil {

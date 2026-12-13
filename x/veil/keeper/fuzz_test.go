@@ -55,7 +55,7 @@ func TestFuzzRevealNeverPanics(t *testing.T) {
 		// coin give leg exceeds the zero commitment); else OPEN.
 		var payload types.IntentPayload
 		expectInvalid := payload.Unmarshal(ct) != nil
-		if !expectInvalid && !f.k.giveLegValue(f.ctx, payload).IsZero() {
+		if give, valid := f.k.giveLegValue(f.ctx, payload, false); !expectInvalid && (!valid || !give.IsZero()) {
 			expectInvalid = true
 		}
 		if expectInvalid {

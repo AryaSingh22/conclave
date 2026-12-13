@@ -55,12 +55,12 @@ import (
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
 
-	ibctransfertypes "github.com/cosmos/ibc-go/v8/modules/apps/transfer/types"
-	ibcclienttypes "github.com/cosmos/ibc-go/v8/modules/core/02-client/types"
-	ibcconnectiontypes "github.com/cosmos/ibc-go/v8/modules/core/03-connection/types"
-	ibcchanneltypes "github.com/cosmos/ibc-go/v8/modules/core/04-channel/types"
-	commitmenttypes "github.com/cosmos/ibc-go/v8/modules/core/23-commitment/types"
-	ibctmtypes "github.com/cosmos/ibc-go/v8/modules/light-clients/07-tendermint"
+	ibctransfertypes "github.com/cosmos/ibc-go/v10/modules/apps/transfer/types"
+	ibcclienttypes "github.com/cosmos/ibc-go/v10/modules/core/02-client/types"
+	ibcconnectiontypes "github.com/cosmos/ibc-go/v10/modules/core/03-connection/types"
+	ibcchanneltypes "github.com/cosmos/ibc-go/v10/modules/core/04-channel/types"
+	commitmenttypes "github.com/cosmos/ibc-go/v10/modules/core/23-commitment/types"
+	ibctmtypes "github.com/cosmos/ibc-go/v10/modules/light-clients/07-tendermint"
 
 	"github.com/AryaSingh22/conclave/fillback"
 	receipttypes "github.com/AryaSingh22/conclave/x/receipt/types"
@@ -241,21 +241,20 @@ func (c *cli) exitStageIBCIn(s *exitState) error {
 	if voucher == uusdc {
 		return fmt.Errorf("settlement denom is the chain's OWN uusdc — no IBC asset was used")
 	}
-	tr, err := ibctransfertypes.NewQueryClient(c.conn).DenomTrace(ctx,
-		&ibctransfertypes.QueryDenomTraceRequest{Hash: strings.TrimPrefix(voucher, "ibc/")})
+	tr, err := ibctransfertypes.NewQueryClient(c.conn).Denom(ctx,
+		&ibctransfertypes.QueryDenomRequest{Hash: strings.TrimPrefix(voucher, "ibc/")})
 	if err != nil {
-		return fmt.Errorf("transfer.DenomTrace(%s): %w", shortDenom(voucher), err)
+		return fmt.Errorf("transfer.Denom(%s): %w", shortDenom(voucher), err)
 	}
-	wantPath := transferPort + "/" + leg.chanA
-	if tr.DenomTrace.BaseDenom != uusdc || tr.DenomTrace.Path != wantPath {
-		return fmt.Errorf("denom trace resolves to %q over %q, want base %q over %q",
-			tr.DenomTrace.BaseDenom, tr.DenomTrace.Path, uusdc, wantPath)
+	wantHop := ibctransfertypes.NewHop(transferPort, leg.chanA)
+	if tr.Denom == nil || tr.Denom.Base != uusdc || len(tr.Denom.Trace) != 1 || tr.Denom.Trace[0] != wantHop {
+		return fmt.Errorf("expected %s over exactly one hop %s, got %v", uusdc, wantHop, tr.Denom)
 	}
-	if tr.DenomTrace.IBCDenom() != voucher {
+	if tr.Denom.IBCDenom() != voucher {
 		return fmt.Errorf("trace does not recompute the voucher denom: %s vs %s",
-			tr.DenomTrace.IBCDenom(), voucher)
+			tr.Denom.IBCDenom(), voucher)
 	}
-	leg.voucher, leg.trace = voucher, tr.DenomTrace.Path
+	leg.voucher, leg.trace = voucher, wantHop.String()
 
 	// (6) Conservation across the pair: chain B escrowed exactly what chain A minted.
 	escAfter, err := balanceOf(ctx, b, escrowAddr.String(), uusdc)
@@ -278,7 +277,7 @@ func (c *cli) exitStageIBCIn(s *exitState) error {
 	s.settleDenom = voucher
 	fmt.Printf("D-082 DISCHARGED: buyer holds %s %s\n", got, voucher)
 	fmt.Printf("  trace: %s/%s → chain B's uusdc, escrowed on B (%s) ✓\n",
-		tr.DenomTrace.Path, tr.DenomTrace.BaseDenom, amount)
+		leg.trace, tr.Denom.Base, amount)
 	fmt.Println("  this voucher exists ONLY because chain A executed MsgRecvPacket, which")
 	fmt.Printf("  ICS-23-verified chain B's packet commitment against client %s — a real\n", leg.clientOnA)
 	fmt.Println("  in-consensus cross-chain verification, performed by chain A's state machine ✓")
@@ -721,7 +720,7 @@ func verifyAgainstRoot(root, key, value []byte, ops *cmtservice.ProofOps) error 
 	return merkleProof.VerifyMembership(
 		commitmenttypes.GetSDKSpecs(),
 		commitmenttypes.NewMerkleRoot(root),
-		commitmenttypes.NewMerklePath(sessiontypes.StoreKey, string(key)),
+		commitmenttypes.NewMerklePath([]byte(sessiontypes.StoreKey), key),
 		value,
 	)
 }

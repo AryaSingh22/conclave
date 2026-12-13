@@ -561,12 +561,13 @@ tx-signing/sequence handling for share leakage or key-misuse surface.
 
 - `github.com/drand/kyber v1.3.1` — the drand fork (it, not `go.dedis.ch/kyber/v3`,
   carries `encrypt/ibe`). Go directive `1.18`.
-- `github.com/drand/kyber-bls12381 v0.3.1` — **pinned pre-`v0.3.4` deliberately:**
-  the pin keeps the go directive at 1.23 (**no go-1.24 toolchain bump**) and
-  `golang.org/x/*` **unchanged**. `kyber-bls12381@latest` (v0.3.4) would force
-  go 1.24 + x/* churn.
-- **License:** MPL-2.0 (file-level copyleft — fine for linking a Go binary).
-  **Re-verify on any bump.**
+- `github.com/drand/kyber-bls12381 v0.3.1` remains pinned. D-066 records
+  the original Go 1.23 constraint. D-099 changed the toolchain and D-104
+  retains these versions pending review.
+- **Module license files checked at D-104.** The kyber v1.3.1 LICENSE
+  specifies MPL v2 or later. The separate kyber-bls12381 v0.3.1 LICENSE
+  says MIT. Its kilic/bls12-381 v0.1.0 dependency carries Apache 2.0.
+  Recheck the files and the linked dependency graph on any bump.
 - **`drand/tlock` not imported** (its root drags in `filippo.io/age` +
   `drand/drand/v2`); only `drand/kyber/encrypt/ibe` is used. DEM is stdlib
   AES-256-GCM (no `golang.org/x/crypto` dependency).

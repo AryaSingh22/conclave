@@ -35,6 +35,12 @@ func ExtensionOptionChecker(any *codectypes.Any) bool {
 // malformed extension returns an error: it must never be silently treated
 // as ordered (the dedup entry would not be written, re-enabling replay).
 func TimeoutFromTx(tx sdk.Tx) (timeout time.Time, found bool, err error) {
+	// SDK v0.53 also has a native unordered flag. It uses a different
+	// nonce and sequence contract. Reject it even alongside our extension
+	// so the lane adapter and ante chain use the same replay rules (D-104).
+	if native, ok := tx.(sdk.TxWithUnordered); ok && native.GetUnordered() {
+		return time.Time{}, false, errorsmod.Wrap(ErrInvalidExt, "native SDK unordered mode is unsupported")
+	}
 	extTx, ok := tx.(ante.HasExtensionOptionsTx)
 	if !ok {
 		return time.Time{}, false, nil

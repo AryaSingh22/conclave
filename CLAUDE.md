@@ -75,16 +75,16 @@ Threshold decryption at session open is called **the Reveal**.
 One task per session, in order. Mark complete only after `make lint test` is
 green and the task is reviewed + committed.
 
-- [x] 0.1 Scaffold chain + `scripts/localnet.sh`
-- [x] 0.2 Protos for all six modules; buf generate
-- [x] 0.3 `x/sigil` full + reputation
-- [x] 0.4 `x/mandate` full incl. MandateDecorator + FeeAbstractionDecorator
-- [x] 0.5 Unordered txs + dedup cache + conformance suite
-- [x] 0.6 Block SDK lanes wired
-- [x] 0.7 `x/veil` stub mode
-- [x] 0.8 `x/session`: lifecycle, solver registry, validation, scoring, Conclude, fallback, sweeps
-- [x] 0.9 `x/receipt` query/proof surface + reputation hook (verified ICS-23 proof)
-- [x] 0.10 Reference solver binary (naive + cycles)
+- [x] 0.1 `3e6c38c` Scaffold chain + `scripts/localnet.sh`
+- [x] 0.2 `1fe426d` Protos for all six modules; buf generate
+- [x] 0.3 `6b16358` `x/sigil` full + reputation
+- [x] 0.4 `bbc815d` `x/mandate` full incl. MandateDecorator + FeeAbstractionDecorator
+- [x] 0.5 `a61d2f2` Unordered txs + dedup cache + conformance suite
+- [x] 0.6 `0d42747` Block SDK lanes wired
+- [x] 0.7 `65bf344` `x/veil` stub mode
+- [x] 0.8 `de44d99` `x/session`: lifecycle, solver registry, validation, scoring, Conclude, fallback, sweeps
+- [x] 0.9 `cf246a5` `x/receipt` query/proof surface + reputation hook (verified ICS-23 proof)
+- [x] 0.10 `fc4e18d` Reference solver binary (naive + cycles)
 - [x] 0.11 SDK simulation integration (all modules) — 500-block run, no invariant
       break, same-seed determinism; surfaced + fixed the D-059 window-accounting
       conflation bug (lifetime `outstanding_commitment` vs per-period
@@ -109,18 +109,18 @@ green and the task is reviewed + committed.
       revoke/reissue guess); FRESH issuance adopts live root-era exposure so the
       §1.1-goal-3 bound attaches from issuance. The gate (1.0 hardening + 1.0b
       first-catch) is now trustworthy end-to-end.
-- [x] 1.1 `spend_commitment` (§4), stub mode — D-065. Envelope field; ante binds
+- [x] 1.1 `dc7d219` `spend_commitment` (§4), stub mode — D-065. Envelope field; ante binds
       `spend_commitment+bond` → `outstanding_commitment` (D-059) UNIFORMLY (never
       reads give legs, stub or encrypted — the property that lets stub testing
       prove the shipping path); bond magnitude now commitment-derived; Reveal
       slashes a commitment violation (actual give > commitment in any denom) →
       INVALID (50%); empty=zero, Reveal-slash is the sole enforcement (no
       ErrMissingSpendCommitment); `Encrypt` still identity. Gate byte-identical.
-- [x] 1.2 D8 ratification (docs-only; D-060) — SPEC §14 D8 → RESOLVED
+- [x] 1.2 `add02d0` D8 ratification (docs-only; D-060) — SPEC §14 D8 → RESOLVED
       (stay-on-v0.50 through Phase 1); fork-site CONCLAVE-TODO re-pointed
       phase-1 → phase-2 (retirement deferred to the wasmd-2.2 boundary). D-060
       already complete from planning; no source/proto/logic touched.
-- [x] 1.3 BLS library wrap behind `ThresholdScheme` + DKG interface revision
+- [x] 1.3 `bf50ff4` BLS library wrap behind `ThresholdScheme` + DKG interface revision
       (offline) — D-066. `crypto/threshold`: the published drand **tlock**
       construction (IBE-over-threshold-BLS, hybrid KEM/DEM) on `drand/kyber`
       v1.3.1 + `kyber-bls12381` v0.3.1 (pinned pre-v0.3.4 — NO go-1.24 toolchain
@@ -135,7 +135,7 @@ green and the task is reviewed + committed.
       Round-trip t-of-n, t-1-cannot/t-can (info-theoretic), deterministic Combine.
       StubScheme stays the live scheme; no consensus wiring. `make lint test` +
       determinism vector green. 1.8 audit obligations recorded in D-066.
-- [x] 1.4 Adversarial test harness (offline) — D-067. `crypto/threshold/adversarial_test.go`
+- [x] 1.4 `834eb80` Adversarial test harness (offline) — D-067. `crypto/threshold/adversarial_test.go`
       (test-only; `threshold.go` byte-identical to HEAD): 7 property tests + a kyber
       selection-rule probe. PROVES (vs 1.3's happy-path asserts) under an adversary —
       t-1 real-secret-share COALITION cannot recover (`ErrInsufficientShares` "not yet",
@@ -152,7 +152,7 @@ green and the task is reviewed + committed.
       by name, not vacuously. Three seams carried to 1.5 (D-067): (a) CANCEL-releases-
       rotation session-state, (b) grace-window mechanism, (c) partial-overlap resharing.
       `make lint test` + determinism vector green; StubScheme stays live; no consensus wiring.
-- [x] 1.5 DKG epoch lifecycle — D-068. New `x/epoch` module (codespace 16xx).
+- [x] 1.5 `a655a12` DKG epoch lifecycle — D-068. New `x/epoch` module (codespace 16xx).
       STOP #1 approved transport = **on-chain txs** (Candidate A: chain is a
       deterministic relay of OPAQUE deal/response bundle bytes; only validators
       run the DKG off-chain; finalize = count ≥t byte-identical key confirmations
@@ -170,7 +170,7 @@ green and the task is reviewed + committed.
       1.6 (single faulty dealer can deny rotation = bounded liveness-grief). Bundle
       serde = `crypto/threshold/transport.go` (off-chain). `make lint test` +
       determinism vector green; `StubScheme` stays live; no Reveal/VE wiring.
-- [x] 1.6 Vote-extension share transport + Reveal wiring — D-069. The F-4
+- [x] 1.6 `18b084d` Vote-extension share transport + Reveal wiring — D-069. The F-4
       convergence: the LIVE Reveal now uses real threshold decryption and
       order-then-reveal rests on **vote-extension share availability**, not
       state-gating (AUDIT F-4 CLOSED). `ExtendVote(h)` enumerates the committed
@@ -421,10 +421,9 @@ the time (D-088).
       `ExecuteFeeAbstraction` (warm → fee/price single-rounding truncate-to-
       pool; cold/stale → `fee_conversion_rate`, now the deterministic
       fallback — the `window.go:138` TODO closed; conversion provenance
-      events). F-2/F-3 carried EXACTLY: MsgTransfer still zero-valued
-      (PINNED by `TestSpendIntentF2BoundaryPin` — 3.4 flips it by deliberate
-      red), FaceValuePriceSource untouched (the TWAP's ONLY consumer is the
-      fee seam; D-044 swap stays 3.4). IBC-USDC proven by a REAL two-chain
+      events). F-2/F-3 remained open at 2.5. D-105 later added
+      `TestIBCWindowAndFees` and `TestDelegatedOfferBudget` for 3.4.
+      IBC-USDC proven by a REAL two-chain
       ICS-20 e2e (ibctesting; `app/ibctesting.go` getters): voucher lands,
       values at face, ibc/<hash> ceilings BIND, fee converts cold→warm
       through the app-wired seam; the live relayer demo = §6 exit demo.
@@ -1043,29 +1042,13 @@ the time (D-088).
       D-089/D-094's Category-1 shadow), with the vector as regression backstop;
       proto change ⇒ vector run in isolation. Off the exit path.
 
-- [ ] **2.19 Receipts do not survive genesis export/import (NEW in 2.9, D-100)** —
-      `x/session`'s `GenesisState` carries params, solvers, sessions,
-      `next_session_id` and `twap_records`. It does **not** carry RECEIPTS — the
-      §6.6 records that exist to be ICS-23-proven to external verifiers — and
-      since 2.9 it does not carry the `0x0C` escrow→receipt index either. An
-      exported chain therefore loses every settlement record it ever wrote, and
-      an imported escrow resolves against no receipt at all. **Surfaced by 2.9,
-      not caused by it:** 2.9's write-back treats a missing index as a NO-OP,
-      which is correct *because* of this gap (and is safety-critical anyway —
-      the write-back runs in EndBlock, where an error halts the chain), so the
-      gap is now load-bearing for a design decision rather than merely latent.
-      **Adjacent to 3.6 (upgrade/migration infrastructure) but distinct, and the
-      distinction is the reason it is its own row:** 3.6 owns moving a LIVE chain
-      across a version boundary; this is genesis-export COMPLETENESS, which
-      matters the first time anyone exports state for any reason — a testnet
-      restart, a fixture, a forensic replay. Check the same question for
-      x/escrow's OPTIMISTIC commit side-record, which `InitGenesis` already
-      documents as not round-tripping (D-073). Acceptance: decide per record —
-      export it, or record WHY losing it is correct, with no third option; if
-      receipts are exported, the 0x0C index must be rebuilt at `InitGenesis` (or
-      derived) and an export→import→resolve round trip must land the right
-      `condition_outcome`; proto change to a genesis message ⇒ vector run in
-      isolation. Off the exit path.
+- [x] **2.19 Receipt and escrow genesis continuity (D-101).** Session
+      genesis preserves the §6.6 receipt bytes and rebuilds both query
+      indexes and the escrow link. Escrow genesis preserves the OPTIMISTIC
+      commitment. TestReceiptGenesisDisputeRoundTrip exercises a fresh
+      database and verifies both parties' proofs after resolution.
+      Legacy archives cannot reconstruct lost records. An archive missing
+      the commitment for a live OPTIMISTIC escrow must be re-exported.
 
 - [x] **§6a EXIT DEMO part A — x402 ingress + ZK escrow + CVM release, LIVE** —
       `65376ab`, D-091. Split from the exit demo at the approved plan-stop (D1); the exit
@@ -1296,6 +1279,36 @@ task's NARROWING edits as the trigger to re-check every item pointed at it
       trusted, and both failing branches proven live. **F-15: there was no CI at
       all**, while four criteria across three documents required it — FLAG P3-B's
       shape recurring inside the same plan. New tasks **3.13/3.14/3.15/3.16**.
+
+- [x] **Agent payments roadmap, Phase 1 (D-105).** The development
+      branch integrates the D-104 platform and the 3.4 spending policy.
+      The agent roadmap has its own numbering. Deployment gates remain in
+      the Phase 3 plan. The base includes the README updates `31bcae4` and
+      `fe20faa` and solver tests `fea0c2d` merged in `737c620`.
+- [x] **3.4 Delegated spending rules.** Explicit message rules and native
+      quantity limits replace the proposed price-based valuation. See
+      D-105 for client changes, reservation settlement and fee consent.
+- [ ] **3.3b SDK-family migration in progress.** D-104 covers SDK
+      v0.53.9, IBC v10, Wasm, signature compatibility and local rehearsal.
+      Keep this gate open for the cryptographic review, maintenance and
+      release-family decisions, and attribution of the simulation changes.
+      D-103 preserves the earlier SDK control.
+- [x] **3.15 Syntax-based determinism guard (D-102).** Inspect all syntax
+      positions in the consensus file list and retain G1/G2 as backstops.
+- [x] **3.16 Historical commit references (D-102).** Feature hashes appear
+      on their ledger rows. The remaining history covers the mirror helper
+      (`a3fb027`), conventions (`7210b99`), session workflow (`4e50907`),
+      Phase 1 design (`584f525`) and its initial status update (`a260a00`).
+      The most recent ledger correction is `90a1b5d` for 2.9.
+
+- [ ] **3.17 Simulation compatibility on future SDK changes.** Recheck
+      the RNG draw count, pinned seed timestamp and independent process
+      hashes whenever the SDK changes. Remove the genesis time override
+      only if the SDK resumes drawing the identical seeded value.
+- [ ] **3.19 SDK deprecation review.** Reassess the targeted SA1019
+      exclusions for invariants, legacy parameter migrations and simulation
+      flags after the dependency migration. Keep invariant coverage and
+      remove each exception once its replacement has a test.
 
 ### The plan as originally proposed (D-080)
 

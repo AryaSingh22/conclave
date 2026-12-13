@@ -1,5 +1,5 @@
 // CosmWasm wiring helpers (task 2.2, D-077/D-078): the CVM contract runtime
-// integrates on the D-077 v0.50 dependency line (wasmd v0.54.x).
+// integrates with wasmd v0.60.x and Cosmos SDK v0.53 (D-104).
 package app
 
 import (

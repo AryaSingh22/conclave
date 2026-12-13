@@ -84,57 +84,9 @@ else
 fi
 
 hdr "7. MARKER OWNERSHIP — every CONCLAVE-TODO must name an OPEN task"
-grep -rn 'CONCLAVE-TODO' --include='*.go' --include='*.rs' --include='*.sh' \
-     --include='*.proto' . | grep -oE 'CONCLAVE-TODO\([a-z0-9+.-]*\)' | sort | uniq -c
-echo "--- each marker: the task it names, and whether that task is still open ---"
-# THREE THINGS THIS CHECK GOT WRONG BEFORE IT WORKED, all recorded because each
-# is a reusable trap for anyone writing a comment-scanning check (D-099):
-#
-#  1 SCOPE. v1 grepped whole FILES for `task N.N`, which conflates a marker's
-#    OWNER with any historical mention in surrounding prose ("closed by 2.7",
-#    "RE-POINTED at 3.3a"). It reported five false owners — two of them written
-#    by the very fix that introduced them. Scope is the MARKER BLOCK.
-#  2 WRAPPING. Comment blocks wrap, so "owned" can end one line and "by task
-#    3.4" begin the next. The window must be JOINED before matching — the same
-#    wrapped-referent hazard §3.1.2 documents for test names.
-#  3 THE COMMENT PREFIX. Joining is not enough: the join yields "owned // by
-#    task 3.4", so the `//` must be STRIPPED per line first. This one produced
-#    a false UNOWNED on a marker that names its owner perfectly clearly.
-#
-# And a design correction that matters more than any of them: the pattern is
-# deliberately BROAD (any `task N.N` inside the block), not the "owned by"
-# phrasing. The repo uses several spellings — `owned by task 3.4`, `RE-POINTED
-# … to **task 2.12**` — and a check that recognises only the house style
-# reports correctly-owned markers as unowned. Breadth was never the bug; FILE
-# SCOPE was. A check that cries wolf is one the team stops reading (Rule 7
-# step 4).
-#
-# This file is excluded from its own sweep: it contains the marker string in
-# its own greps, so it always matches itself — the §3.1.2 allowlist
-# self-reference, recurring inside the artifact built to mechanise §3.1.2.
-REFPAT='task[ *]*[0-9]+\.[0-9]+[ab]?(\([a-z]\))?'
-UNOWNED=0
-while IFS=: read -r file line _; do
-  [ -z "$file" ] && continue
-  case "$file" in *inventory_rederive.sh) continue ;; esac
-  block=$(sed -n "${line},$((line+14))p" "$file" 2>/dev/null \
-          | sed -E 's@^[[:space:]]*(//|#)[[:space:]]?@@' | tr '\n' ' ')
-  refs=$(echo "$block" | grep -ioE "$REFPAT" | grep -oE '[0-9]+\.[0-9]+[ab]?' | sort -u)
-  if [ -z "$refs" ]; then
-    echo "    UNOWNED: $file:$line — names no task at all"; UNOWNED=$((UNOWNED+1)); RC=1
-    continue
-  fi
-  for ref in $refs; do
-    # A task is CLOSED when the ledger check-marks it: `- [x] **<ref> ...`
-    if grep -qE "^- \[x\] \*\*$ref " CLAUDE.md 2>/dev/null; then
-      echo "    ***CLOSED OWNER*** $file:$line -> task $ref — retire or re-point it"; RC=1
-    else
-      echo "    ok $file:$line -> task $ref"
-    fi
-  done
-done < <(grep -rn 'CONCLAVE-TODO(' --include='*.go' --include='*.rs' --include='*.sh' \
-         --include='*.proto' x/ app/ crypto/ solver/ scripts/ proto/ demo/ 2>/dev/null)
-[ "$UNOWNED" -eq 0 ] && echo "    every marker names at least one task"
+# Extract explicit owners only. Past task numbers in the same comment
+# document provenance and must never satisfy or fail ownership (F-18).
+python3 scripts/marker_owners.py || RC=1
 
 hdr "8. COMMIT CITATION — every commit must be cited somewhere (F-13)"
 # The gap relocates to the newest commit every time, so it is checked, not fixed.

@@ -136,7 +136,7 @@ func EncodeCustomMsg(sender sdk.AccAddress, raw json.RawMessage) ([]sdk.Msg, err
 
 // rejectAnyMsg closes the generic protobuf passthrough (layer 2): the
 // allowlist above is the only route from a contract into native msgs.
-func rejectAnyMsg(_ sdk.AccAddress, _ *wasmvmtypes.AnyMsg) ([]sdk.Msg, error) {
+func rejectAnyMsg(_ sdk.Context, _ sdk.AccAddress, _ *wasmvmtypes.AnyMsg) ([]sdk.Msg, error) {
 	return nil, errorsmod.Wrap(sdkerrors.ErrUnauthorized,
 		"CVM: any/stargate passthrough is disabled; use the custom-msg allowlist")
 }

@@ -19,6 +19,7 @@ import (
 // buyer's payment and, for OPTIMISTIC, the seller bond) is part of the
 // all-or-nothing settlement.
 type EscrowKeeper interface {
+	GetEscrow(ctx sdk.Context, chamberID uint32, id string) (escrowtypes.Escrow, error)
 	CreateEscrow(ctx sdk.Context, esc escrowtypes.Escrow, payerAddr, payeeAddr sdk.AccAddress, contentHash []byte) error
 }
 

@@ -23,7 +23,7 @@ import (
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
 
 	cmtprotocrypto "github.com/cometbft/cometbft/proto/tendermint/crypto"
-	commitmenttypes "github.com/cosmos/ibc-go/v8/modules/core/23-commitment/types"
+	commitmenttypes "github.com/cosmos/ibc-go/v10/modules/core/23-commitment/types"
 
 	"cosmossdk.io/math"
 
@@ -232,7 +232,7 @@ func (c *cli) erc7683Check() error {
 	if err := merkleProof.VerifyMembership(
 		commitmenttypes.GetSDKSpecs(),
 		commitmenttypes.NewMerkleRoot(root),
-		commitmenttypes.NewMerklePath(sessiontypes.StoreKey, string(key)),
+		commitmenttypes.NewMerklePath([]byte(sessiontypes.StoreKey), key),
 		value,
 	); err != nil {
 		return fmt.Errorf("§6.3(1) ICS-23 against header-anchored app hash: %w", err)

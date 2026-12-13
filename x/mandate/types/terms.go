@@ -51,6 +51,9 @@ func (t MandateTerms) Validate() error {
 		if forbidden[url] {
 			return errorsmod.Wrapf(ErrPrivilegeEscalation, "%s", url)
 		}
+		if !HasSpendRule(url) {
+			return errorsmod.Wrapf(ErrMsgNotPermitted, "no mandate spend rule for %s", url)
+		}
 		if seen[url] {
 			return errorsmod.Wrapf(ErrInvalidTerms, "duplicate allowed msg type %s", url)
 		}
@@ -87,4 +90,18 @@ func (t MandateTerms) Validate() error {
 		return errorsmod.Wrap(ErrInvalidTerms, "expiry_height must be positive")
 	}
 	return nil
+}
+
+// HasSpendRule limits delegated authority to the concrete message types
+// handled in ante.spendIntent. Newly installed modules default to denied.
+func HasSpendRule(url string) bool {
+	switch url {
+	case "/cosmos.bank.v1beta1.MsgSend", "/cosmos.bank.v1beta1.MsgMultiSend",
+		"/ibc.applications.transfer.v1.MsgTransfer",
+		"/cosmos.authz.v1beta1.MsgExec", "/cosmos.gov.v1.MsgSubmitProposal",
+		"/conclave.veil.v1.MsgSubmitIntent", "/conclave.veil.v1.MsgCancelIntent":
+		return true
+	default:
+		return false
+	}
 }

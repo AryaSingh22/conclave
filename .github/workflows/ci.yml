@@ -65,10 +65,8 @@ jobs:
       - name: determinism + dependency guards
         run: make guards
 
-      # The full determinism vector is ~9 minutes across two processes, so it is
-      # not on every push. It is the release gate, run on demand and on a
-      # schedule, and it remains a REQUIRED manual step before any task closes
-      # (METHODOLOGY Rule 7).
+      # The full determinism vector and the packaged rehearsal run on
+      # workflow_dispatch. Rule 7 still requires the vector before closure.
       - name: govulncheck
         run: |
           go install golang.org/x/vuln/cmd/govulncheck@latest
@@ -77,8 +75,7 @@ jobs:
         continue-on-error: true
 
   vector:
-    # Opt-in: the determinism gate over the committed seed vector, two
-    # independent processes. Manual/scheduled only — see above.
+    # Run each seed in a fresh process in each of two independent passes.
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -90,3 +87,28 @@ jobs:
           check-latest: false
       - name: determinism vector
         run: make sim-determinism
+
+  rehearsal:
+    # Real local validators with ephemeral keys. Keep their homes on the runner.
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          check-latest: false
+      - name: Install Linux packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y jq patchelf
+      - name: Build the package and replay an encrypted swap
+        shell: bash
+        run: |
+          set -euo pipefail
+          pkg=$(make --silent package-linux)
+          (cd "$pkg" && sha256sum -c SHA256SUMS)
+          export LOCALNET4_BASE="$(mktemp -d)"
+          export CONCLAVED_BIN="$pkg/conclaved" CONCLAVE_DEMO_BIN="$pkg/conclave-demo"
+          RUN_E2E=1 bash scripts/localnet4.sh
